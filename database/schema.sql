@@ -821,6 +821,12 @@ INSERT INTO companies (id, name, description)
 VALUES (1, 'Default Company', 'Default company for initial setup')
 ON CONFLICT (id) DO NOTHING;
 
+SELECT setval(
+    pg_get_serial_sequence('companies', 'id'),
+    COALESCE((SELECT MAX(id) FROM companies), 1),
+    TRUE
+);
+
 -- =====================================================
 -- END OF SCHEMA
 -- ===================================================== 

@@ -202,18 +202,32 @@ router.post('/sop-cycles', authenticateToken, async (req, res) => {
 router.post('/complete', authenticateToken, async (req, res) => {
   try {
     const companyId = req.user.company_id;
+    const userId = req.user.id;
 
-    // Update user's setup completion status
+    await pgPool.query('BEGIN');
+
     await pgPool.query(
       'UPDATE users SET setup_completed = true WHERE id = $1',
-      [req.user.id]
+      [userId]
     );
+
+    await pgPool.query(
+      `UPDATE companies
+       SET setup_completed = true,
+           setup_wizard_accessible = false,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1`,
+      [companyId]
+    );
+
+    await pgPool.query('COMMIT');
 
     res.json({
       success: true,
       message: 'Setup completed successfully'
     });
   } catch (error) {
+    await pgPool.query('ROLLBACK');
     console.error('[API] Error completing setup:', error);
     res.status(500).json({ error: 'Failed to complete setup' });
   }

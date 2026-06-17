@@ -15,6 +15,7 @@ import {
   acceptUserInvitation,
   getUserInvitations
 } from '../auth.js';
+import { pgPool } from '../db.js';
 
 const router = express.Router();
 
@@ -431,16 +432,6 @@ router.post('/setup/complete', authenticateToken, async (req, res) => {
     if (!companyId) {
       return res.status(400).json({ error: 'User must belong to a company' });
     }
-
-    // Check if user is a company admin
-    const { Pool } = await import('pg');
-    const pgPool = new Pool({
-      user: process.env.DB_USER,
-      host: process.env.DB_HOST,
-      database: process.env.DB_NAME,
-      password: process.env.DB_PASSWORD,
-      port: process.env.DB_PORT
-    });
 
     const userRolesResult = await pgPool.query(
       'SELECT role_type FROM user_roles WHERE user_id = $1 AND company_id = $2',
