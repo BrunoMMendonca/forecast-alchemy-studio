@@ -11,7 +11,7 @@ async function initializeDatabase() {
     console.log('Initializing PostgreSQL database...');
     
     // Read the schema SQL file
-    const schemaPath = path.join(__dirname, 'init-postgres-schema.sql');
+    const schemaPath = path.resolve(__dirname, '../../database/schema.sql');
     const schemaSQL = fs.readFileSync(schemaPath, 'utf-8');
     
     // Execute the schema
@@ -30,11 +30,6 @@ async function initializeDatabase() {
     await pgPool.end();
   }
 }
-
-// Run if this file is executed directly
-console.log('Script started, checking execution condition...');
-console.log('import.meta.url:', import.meta.url);
-console.log('process.argv[1]:', process.argv[1]);
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'))) {
   initializeDatabase();

@@ -1,16 +1,7 @@
 import express from 'express';
-import { Pool } from 'pg';
+import { pgPool } from '../db.js';
 
 const router = express.Router();
-
-// Database configuration
-const pgPool = new Pool({
-  host: process.env.PGHOST,
-  port: process.env.PGPORT,
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD
-});
 
 // Health check endpoint
 router.get('/health', async (req, res) => {
@@ -40,8 +31,8 @@ router.get('/schema', async (req, res) => {
   try {
     const tables = [
       'users', 'companies', 'divisions', 'clusters', 'datasets', 
-      'jobs', 'optimization_results', 'sop_cycles', 'sop_cycle_configs',
-      'field_definitions', 'field_mappings'
+      'optimization_jobs', 'optimization_results', 'sop_cycles', 'sop_cycle_configs',
+      'aggregatable_field_defs', 'dataset_aggregatable_field_map'
     ];
     
     const schema = {};

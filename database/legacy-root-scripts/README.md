@@ -7,10 +7,9 @@ helpers from earlier development passes.
 They are preserved for reference, but they should not be treated as the active
 database migration system.
 
-Current active schema entry points are:
+Current active schema entry point:
 
-- `src/backend/init-postgres-schema.sql`
-- `src/backend/init-postgres-schema-revised.sql`
+- `database/schema.sql`
 
 Before reusing anything in this folder, review it against the current schema and
 turn it into a named migration or documented setup command.

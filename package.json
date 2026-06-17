@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "start:api": "node --import=dotenv/config server.js api",
     "start:worker": "node --import=dotenv/config src/backend/worker.js",
-    "init:db": "node --import=dotenv/config src/backend/init-postgres.js"
+    "init:db": "node --import=dotenv/config src/backend/init-postgres.js",
+    "db:inspect": "node --import=dotenv/config scripts/db-inspect.js"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

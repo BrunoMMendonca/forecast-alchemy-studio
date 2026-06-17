@@ -6,11 +6,12 @@ dotenv.config();
 const { Pool } = pg;
 
 export const pgPool = new Pool({
-  host: process.env.PGHOST || 'localhost',
-  port: process.env.PGPORT || 5432,
-  database: process.env.PGDATABASE || 'forecast_alchemy',
-  user: process.env.PGUSER || 'postgres',
-  password: process.env.PGPASSWORD || 'password',
+  connectionString: process.env.DATABASE_URL,
+  host: process.env.DATABASE_URL ? undefined : (process.env.PGHOST || 'localhost'),
+  port: process.env.DATABASE_URL ? undefined : Number(process.env.PGPORT || 5432),
+  database: process.env.DATABASE_URL ? undefined : (process.env.PGDATABASE || 'forecast_alchemy'),
+  user: process.env.DATABASE_URL ? undefined : (process.env.PGUSER || 'postgres'),
+  password: process.env.DATABASE_URL ? undefined : (process.env.PGPASSWORD || ''),
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 2000,
