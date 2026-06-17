@@ -9,7 +9,7 @@ interface ReasoningDisplayProps {
   reasoning: string;
   confidence: number;
   method: string;
-  
+  expectedAccuracy?: number;
   factors?: {
     stability?: number;
     interpretability?: number;
@@ -24,6 +24,7 @@ export const ReasoningDisplay: React.FC<ReasoningDisplayProps> = ({
   reasoning,
   confidence,
   method,
+  expectedAccuracy,
   factors,
   title = "Optimization Reasoning",
   compact = false
@@ -76,10 +77,10 @@ export const ReasoningDisplay: React.FC<ReasoningDisplayProps> = ({
                 {getMethodIcon(method)}
                 <span className="font-medium">Method:</span>
                 <span className="capitalize">{getMethodLabel(method)}</span>
-                {&& (
+                {expectedAccuracy !== undefined && (
                   <>
                     <span className="text-slate-400">•</span>
-                    <span>Expected: {.toFixed(1)}% </span>
+                    <span>Expected: {expectedAccuracy.toFixed(1)}%</span>
                   </>
                 )}
               </div>
@@ -106,9 +107,10 @@ export const ReasoningDisplay: React.FC<ReasoningDisplayProps> = ({
           <Badge variant="outline" className={getConfidenceColor(confidence)}>
             {confidence.toFixed(1)}% confidence
           </Badge>
-          {&& (
+          {expectedAccuracy !== undefined && (
             <Badge variant="secondary">
-              {.toFixed(1)}% expected </Badge>
+              {expectedAccuracy.toFixed(1)}% expected
+            </Badge>
           )}
         </CardDescription>
       </CardHeader>

@@ -130,9 +130,6 @@ export const MainLayout: React.FC = () => {
             
             // Determine which methods to run
             const methodsToRun = ['grid'];
-            if (globalSettings.aiForecastModelOptimizationEnabled) {
-              methodsToRun.push('ai');
-            }
             
             let totalJobsCreated = 0;
             

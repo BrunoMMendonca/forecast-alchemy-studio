@@ -152,7 +152,6 @@ export const useDataHandlers = ({
     }
 
     const methodsToRun = ['grid'];
-      if (aiForecastModelOptimizationEnabled) methodsToRun.push('ai');
 
     let totalJobsCreated = 0;
       let totalJobsMerged = 0;
@@ -234,7 +233,7 @@ export const useDataHandlers = ({
         });
       }
     },
-    [models, aiForecastModelOptimizationEnabled, toast, globalSettings, setProcessedDataInfo, processedDataInfo, isDebug, metricWeights, seasonalPeriod]
+    [models, toast, globalSettings, setProcessedDataInfo, processedDataInfo, isDebug, metricWeights, seasonalPeriod]
   );
 
   const processNewData = useCallback(

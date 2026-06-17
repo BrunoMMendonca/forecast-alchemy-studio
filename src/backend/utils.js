@@ -181,8 +181,10 @@ async function applyTransformations(csvData, config) {
     const filePath = path.join(UPLOADS_DIR, fileName);
     fs.writeFileSync(filePath, JSON.stringify({ data, columns: finalColumns }, null, 2));
 
-    const materialCodeKey = finalColumns[0]; // Assuming first column is always the SKU
-    const skuList = data.map(row => row[materialCodeKey]).filter(Boolean);
+    const materialCodeKey = finalColumns.find(column =>
+      /^(material code|sku|product code|item code)$/i.test(String(column).trim())
+    ) || finalColumns[0];
+    const skuList = Array.from(new Set(data.map(row => row[materialCodeKey]).filter(Boolean)));
     
     const summary = {
       skuCount: skuList.length,
@@ -207,7 +209,74 @@ async function applyTransformations(csvData, config) {
 async function applyOperations(data, operations) {
     let result = [...data];
     for (const operation of operations) {
-        // ... (existing switch logic for operations)
+        switch (operation.operation) {
+          case 'rename': {
+            const oldName = operation.old_name || operation.oldName;
+            const newName = operation.new_name || operation.newName;
+            if (!oldName || !newName) break;
+
+            result = result.map(row => {
+              const next = { ...row };
+              if (Object.prototype.hasOwnProperty.call(next, oldName)) {
+                next[newName] = next[oldName];
+                delete next[oldName];
+              }
+              return next;
+            });
+            break;
+          }
+          case 'drop': {
+            const cols = new Set(operation.cols || operation.columns || []);
+            result = result.map(row => {
+              const next = { ...row };
+              cols.forEach(col => delete next[col]);
+              return next;
+            });
+            break;
+          }
+          case 'select': {
+            const cols = operation.cols || operation.columns || [];
+            if (!Array.isArray(cols) || cols.length === 0) break;
+            result = result.map(row => {
+              const next = {};
+              cols.forEach(col => {
+                if (Object.prototype.hasOwnProperty.call(row, col)) {
+                  next[col] = row[col];
+                }
+              });
+              return next;
+            });
+            break;
+          }
+          case 'pivot_longer': {
+            const cols = operation.cols || operation.columns || [];
+            const namesTo = operation.names_to || operation.namesTo || 'Date';
+            const valuesTo = operation.values_to || operation.valuesTo || 'Sales';
+            if (!Array.isArray(cols) || cols.length === 0) break;
+
+            result = result.flatMap(row => {
+              const base = { ...row };
+              cols.forEach(col => delete base[col]);
+
+              return cols.map(col => ({
+                ...base,
+                [namesTo]: col,
+                [valuesTo]: row[col]
+              }));
+            });
+            break;
+          }
+          case 'pivot_wider': {
+            const indexCols = operation.index_cols || operation.indexCols || ['Material Code', 'Description'];
+            const namesFrom = operation.names_from || operation.namesFrom || 'Date';
+            const valuesFrom = operation.values_from || operation.valuesFrom || 'Sales';
+            const { data: pivoted } = pivotTable(result, indexCols, namesFrom, valuesFrom);
+            result = pivoted;
+            break;
+          }
+          default:
+            console.warn(`Unsupported transformation operation: ${operation.operation}`);
+        }
     }
     return result;
 }

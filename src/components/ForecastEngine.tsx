@@ -187,7 +187,7 @@ export const ForecastEngine: React.FC<ForecastEngineProps> = ({
     });
   }, [models, requirements, data, effectiveSelectedSKU, processedDataInfo]);
 
-  const requiredMethods = aiForecastModelOptimizationEnabled ? ['grid', 'ai'] : ['grid'];
+  const requiredMethods = ['grid'];
 
   const requiredPairs = eligibleModels.flatMap(model =>
     requiredMethods.map(method => ({ modelId: model.id, method }))

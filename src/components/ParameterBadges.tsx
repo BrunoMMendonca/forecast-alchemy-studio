@@ -54,7 +54,7 @@ export const ParameterBadges: React.FC<ParameterBadgesProps> = ({
   return (
     <TooltipProvider>
     <div className="flex items-center gap-2">
-      {/* AI Badge - Only show when Grok API is enabled */}
+      {/* AI Badge - kept for legacy optimization result display */}
       {aiForecastModelOptimizationEnabled && (
         <Badge 
           key={`ai-${localSelectedMethod}-${cacheVersion}`}

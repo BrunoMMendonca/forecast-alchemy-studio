@@ -7,7 +7,6 @@ import { ForecastSettings } from '@/components/ForecastSettings';
 import { OptimizationResultsExporter } from '@/components/OptimizationResultsExporter';
 import { BusinessContext } from '@/types/businessContext';
 import { useGlobalSettings } from '@/hooks/useGlobalSettings';
-import { ZustandStoreDebugger } from './ModelUIDebugPanel';
 import { useNavigate } from 'react-router-dom';
 
 interface FloatingSettingsButtonProps {
@@ -45,7 +44,6 @@ interface FloatingSettingsButtonProps {
 
 export const FloatingSettingsButton: React.FC<FloatingSettingsButtonProps> = (props) => {
   const globalSettings = useGlobalSettings();
-  const [debugEnabled, setDebugEnabled] = React.useState(false);
   const [user, setUser] = React.useState<any>(null);
   const navigate = useNavigate();
 
@@ -79,16 +77,7 @@ export const FloatingSettingsButton: React.FC<FloatingSettingsButtonProps> = (pr
   };
 
   const handleSetupWizard = () => {
-    console.log('🔍 [SetupWizard Button] Button clicked');
-    console.log('🔍 [SetupWizard Button] User:', user);
-    console.log('🔍 [SetupWizard Button] User roles:', user?.roles);
-    console.log('🔍 [SetupWizard Button] Is admin:', user?.roles && user.roles.length > 0 && user.roles.some((role: any) => 
-      role.role_type === 'company_admin' || role.role_type === 'division_admin'
-    ));
-    console.log('🔍 [SetupWizard Button] Company ID:', user?.company_id);
-    
     props.setSettingsOpen(false);
-    console.log('🔍 [SetupWizard Button] Navigating to /setup');
     navigate('/setup');
   };
   return (
@@ -109,10 +98,9 @@ export const FloatingSettingsButton: React.FC<FloatingSettingsButtonProps> = (pr
             <DialogTitle>Global Forecast Settings</DialogTitle>
           </DialogHeader>
           <Tabs defaultValue="settings">
-            <TabsList className="w-full grid grid-cols-4 mb-4">
+            <TabsList className="w-full grid grid-cols-3 mb-4">
               <TabsTrigger value="settings">Settings</TabsTrigger>
               <TabsTrigger value="export">Export Results</TabsTrigger>
-              <TabsTrigger value="debug">Zustand Debugger</TabsTrigger>
               <TabsTrigger value="account">Account</TabsTrigger>
             </TabsList>
             <TabsContent value="settings" className="mt-4">
@@ -147,16 +135,6 @@ export const FloatingSettingsButton: React.FC<FloatingSettingsButtonProps> = (pr
                 skuCount={props.skuCount} 
                 datasetCount={props.datasetCount}
               />
-            </TabsContent>
-            <TabsContent value="debug" className="mt-4">
-              <div className="space-y-4">
-                <label htmlFor="debug-toggle" className="text-lg font-semibold">Zustand Debugger</label>
-                <div className="flex items-center gap-2 mb-2">
-                  <input id="debug-toggle" type="checkbox" checked={debugEnabled} onChange={e => setDebugEnabled(e.target.checked)} />
-                  <span className="text-sm text-slate-600">{debugEnabled ? 'Enabled' : 'Disabled'}</span>
-                </div>
-                {debugEnabled && <ZustandStoreDebugger />}
-              </div>
             </TabsContent>
             <TabsContent value="account" className="mt-4">
               <div className="space-y-4">
@@ -197,17 +175,6 @@ export const FloatingSettingsButton: React.FC<FloatingSettingsButtonProps> = (pr
                   </div>
                 )}
                 
-                {/* Debug info - remove this after testing */}
-                <div className="border-t pt-4">
-                  <h4 className="font-semibold text-gray-900 mb-3">Debug Info</h4>
-                  <div className="text-xs text-gray-600 space-y-1">
-                    <p>User loaded: {user ? 'Yes' : 'No'}</p>
-                    <p>User roles: {user?.roles ? JSON.stringify(user.roles) : 'None'}</p>
-                    <p>Is admin: {user?.roles && user.roles.length > 0 && user.roles.some((role: any) => 
-                      role.role_type === 'company_admin' || role.role_type === 'division_admin'
-                    ) ? 'Yes' : 'No'}</p>
-                  </div>
-                </div>
                 <div className="border-t pt-4">
                   <Button 
                     variant="destructive" 

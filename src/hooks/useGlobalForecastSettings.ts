@@ -156,12 +156,12 @@ export const useGlobalSettings = (props?: UseGlobalSettingsProps) => {
   }, []);
 
   // Save settings to localStorage whenever they change
-  const saveSettings = useCallback((periods: number, context: BusinessContext, grokEnabled: boolean, csvEnabled: boolean, aiFailureThreshold: number) => {
+  const saveSettings = useCallback((periods: number, context: BusinessContext, modelOptimizationEnabled: boolean, csvEnabled: boolean, aiFailureThreshold: number) => {
     try {
       const settings: GlobalSettings = {
         forecastPeriods: periods,
         businessContext: context,
-        aiForecastModelOptimizationEnabled: grokEnabled,
+        aiForecastModelOptimizationEnabled: modelOptimizationEnabled,
         aiCsvImportEnabled: csvEnabled,
         aiFailureThreshold
       };

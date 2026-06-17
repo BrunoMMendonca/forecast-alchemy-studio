@@ -3,8 +3,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import OpenAI from 'openai';
 
-// Grok-3 API configuration
-const GROK_API_KEY = process.env.GROK_API_KEY;
+const AI_CSV_IMPORT_API_KEY = process.env.AI_CSV_IMPORT_API_KEY;
+const AI_CSV_IMPORT_BASE_URL = process.env.AI_CSV_IMPORT_BASE_URL;
+const AI_CSV_IMPORT_MODEL = process.env.AI_CSV_IMPORT_MODEL || 'gpt-4o-mini';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,21 +14,21 @@ const __dirname = path.dirname(__filename);
 const systemMessageWithReasoning = fs.readFileSync(path.join(__dirname, 'config/CSVImport/ai_csv_system_message_with_reasoning.txt'), 'utf-8');
 const systemMessageWithoutReasoning = fs.readFileSync(path.join(__dirname, 'config/CSVImport/ai_csv_system_message_without_reasoning.txt'), 'utf-8');
 
-// Initialize OpenAI client for Grok-3 only if API key is available
+// Initialize an OpenAI-compatible client only if CSV import AI is configured.
 let client = null;
-if (GROK_API_KEY) {
+if (AI_CSV_IMPORT_API_KEY) {
   client = new OpenAI({
-  apiKey: GROK_API_KEY,
-  baseURL: "https://api.x.ai/v1",
-});
+    apiKey: AI_CSV_IMPORT_API_KEY,
+    ...(AI_CSV_IMPORT_BASE_URL ? { baseURL: AI_CSV_IMPORT_BASE_URL } : {}),
+  });
 } else {
-  console.log('⚠️ GROK_API_KEY not found. AI features will be disabled.');
+  console.log('AI CSV import provider is not configured. AI CSV import features will be disabled.');
 }
 
-// Helper function to call Grok-3 API with reasoning capture
-async function callGrokAPI(prompt, maxTokens = 4000, includeReasoning = false) {
+// Helper function to call an OpenAI-compatible API with reasoning capture.
+async function callCsvImportAI(prompt, maxTokens = 4000, includeReasoning = false) {
   if (!client) {
-    throw new Error('Grok API client not initialized. Please set GROK_API_KEY environment variable.');
+    throw new Error('AI CSV import client not initialized. Please set AI_CSV_IMPORT_API_KEY.');
   }
 
   try {
@@ -36,7 +37,7 @@ async function callGrokAPI(prompt, maxTokens = 4000, includeReasoning = false) {
       : systemMessageWithoutReasoning;
 
     const completion = await client.chat.completions.create({
-      model: "grok-3",
+      model: AI_CSV_IMPORT_MODEL,
       messages: [
         {
           role: "system",
@@ -54,9 +55,9 @@ async function callGrokAPI(prompt, maxTokens = 4000, includeReasoning = false) {
 
     return completion.choices[0].message.content;
   } catch (error) {
-    console.error('Error calling Grok API:', error);
+    console.error('Error calling AI CSV import provider:', error);
     throw error;
   }
 }
 
-export { callGrokAPI };
+export { callCsvImportAI };

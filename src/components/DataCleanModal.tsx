@@ -122,7 +122,6 @@ export function DataCleanModal({
     } else {
       setSelectedDate(null);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedSKU, chartData]);
 
   // Find the selected data point for the chart (filtered)

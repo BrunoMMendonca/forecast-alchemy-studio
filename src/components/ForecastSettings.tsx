@@ -3,16 +3,13 @@ import { CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
-import { BarChart3, Brain, Sparkles } from 'lucide-react';
+import { BarChart3, Sparkles } from 'lucide-react';
 import { BusinessContext } from '@/types/businessContext';
-import { BusinessContextSettings } from '@/components/BusinessContextSettings';
 import { useAISettings } from '@/hooks/useAISettings';
 import { Slider } from '@/components/ui/slider';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useGlobalSettings } from '@/hooks/useGlobalSettings';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
-import { ZustandStoreDebugger } from './ModelUIDebugPanel';
 
 interface ForecastSettingsProps {
   forecastPeriods: number;
@@ -42,12 +39,6 @@ interface ForecastSettingsProps {
 export const ForecastSettings: React.FC<ForecastSettingsProps> = ({
   forecastPeriods,
   setForecastPeriods,
-  businessContext,
-  setBusinessContext,
-  aiForecastModelOptimizationEnabled,
-  setaiForecastModelOptimizationEnabled,
-  aiFailureThreshold,
-  setAiFailureThreshold,
   aiCsvImportEnabled,
   setAiCsvImportEnabled,
   largeFileProcessingEnabled,
@@ -62,14 +53,7 @@ export const ForecastSettings: React.FC<ForecastSettingsProps> = ({
   accuracyWeight,
   setWeights,
 }) => {
-  const { enabled: aiFeaturesEnabled, setEnabled: setAIEnabled } = useAISettings({
-    onSettingsChange: (enabled) => {
-      // If AI Features is disabled, also disable AI Model Optimization
-      if (!enabled) {
-        setaiForecastModelOptimizationEnabled(false);
-      }
-    }
-  });
+  const { enabled: aiFeaturesEnabled, setEnabled: setAIEnabled } = useAISettings();
 
   const globalSettings = useGlobalSettings();
   const fallbackSeparator = globalSettings.csvSeparator || ',';
@@ -144,16 +128,7 @@ export const ForecastSettings: React.FC<ForecastSettingsProps> = ({
     setEditAccuracy(DEFAULT_WEIGHTS.accuracy);
   };
 
-  // Debugger toggle state (could be moved to global settings)
-  const [debugEnabled, setDebugEnabled] = useState(false);
-
   return (
-    <Tabs defaultValue="settings" className="w-full">
-      <TabsList>
-        <TabsTrigger value="settings">Settings</TabsTrigger>
-        <TabsTrigger value="debug">Debug</TabsTrigger>
-      </TabsList>
-      <TabsContent value="settings">
     <div className="space-y-8">
       {/* Composite Score Weights Section */}
       <div className="space-y-2">
@@ -261,11 +236,11 @@ export const ForecastSettings: React.FC<ForecastSettingsProps> = ({
         </button>
       </div>
 
-      {/* AI Features (Grok API) */}
+      {/* AI CSV Import */}
       <div className="space-y-2">
         <Label htmlFor="ai-enabled" className="flex items-center gap-2 text-lg">
           <Sparkles className="h-5 w-5" />
-          AI Features (Grok API)
+          AI CSV Import
         </Label>
         <div className="flex items-center space-x-2">
           <Switch
@@ -278,7 +253,7 @@ export const ForecastSettings: React.FC<ForecastSettingsProps> = ({
           </span>
         </div>
         <p className="text-sm text-slate-500">
-          Enable advanced AI features powered by the Grok API, including model optimization and business context-aware recommendations.
+          Enable optional AI assistance for CSV structure detection and transformation suggestions.
         </p>
       </div>
 
@@ -366,67 +341,6 @@ export const ForecastSettings: React.FC<ForecastSettingsProps> = ({
         </div>
       )}
 
-      {/* AI Model Optimization (sub-toggle, only visible if AI Features is enabled) */}
-      {aiFeaturesEnabled && (
-        <div className="pl-6 border-l-2 border-slate-200 space-y-2">
-          <Label htmlFor="grok-api-enabled" className="flex items-center gap-2 text-base">
-            <Brain className="h-4 w-4" />
-            AI Model Optimization
-          </Label>
-          <div className="flex items-center space-x-2">
-            <Switch
-              id="grok-api-enabled"
-              checked={aiForecastModelOptimizationEnabled}
-              onCheckedChange={setaiForecastModelOptimizationEnabled}
-            />
-            <span className="text-sm text-slate-600">
-              {aiForecastModelOptimizationEnabled ? 'Enabled' : 'Disabled'}
-            </span>
-          </div>
-          <p className="text-sm text-slate-500">
-            Use the Grok API to optimize model parameters for best forecast . When disabled, traditional grid search will be used.
-          </p>
-          
-          {/* AI Failure Threshold & Business Context */}
-          <div className="pl-6 border-l-2 border-slate-200 mt-4 space-y-4 pt-4">
-            {/* AI Failure Threshold Setting */}
-            <div className="space-y-2">
-              <Label htmlFor="ai-failure-threshold" className="text-sm font-semibold">AI Failure Threshold</Label>
-              <div className="flex items-center space-x-2">
-                <Input
-                  id="ai-failure-threshold"
-                  type="number"
-                  min={1}
-                  max={20}
-                  value={aiFailureThreshold}
-                  onChange={e => setAiFailureThreshold(Number(e.target.value))}
-                  className="w-20"
-                />
-                <span className="text-xs text-slate-500">(Disable AI after this many consecutive failures. Default: 5)</span>
-              </div>
-            </div>
-
-            {/* AI Model Optimization Context (only visible if AI Model Optimization is enabled) */}
-            {aiForecastModelOptimizationEnabled && (
-              <div className="space-y-2">
-                  <div className="flex items-center gap-2 mb-1">
-                    <Sparkles className="h-4 w-4 text-purple-500" />
-                    <span className="font-semibold text-purple-700">AI Model Optimization Context</span>
-                  </div>
-                  <p className="text-sm text-slate-500 mb-4">
-                    These parameters guide the AI Model Optimization process and help tailor results to your business needs.
-                  </p>
-                  <BusinessContextSettings
-                    businessContext={businessContext}
-                    setBusinessContext={setBusinessContext}
-                    disabled={!aiForecastModelOptimizationEnabled}
-                  />
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Forecast Periods (always visible) */}
       <div className="space-y-2">
         <Label htmlFor="forecast-periods" className="flex items-center gap-2">
@@ -469,17 +383,5 @@ export const ForecastSettings: React.FC<ForecastSettingsProps> = ({
         </p>
       </div>
     </div>
-      </TabsContent>
-      <TabsContent value="debug">
-        <div className="space-y-4">
-          <Label htmlFor="debug-toggle" className="text-lg">Zustand Debugger</Label>
-          <div className="flex items-center gap-2">
-            <Switch id="debug-toggle" checked={debugEnabled} onCheckedChange={setDebugEnabled} />
-            <span className="text-sm text-slate-600">{debugEnabled ? 'Enabled' : 'Disabled'}</span>
-          </div>
-          {debugEnabled && <ZustandStoreDebugger />}
-        </div>
-      </TabsContent>
-    </Tabs>
   );
 };

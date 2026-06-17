@@ -29,7 +29,7 @@ export const useForecastEngine = (
       return;
     }
 
-    console.log('useForecastEngine: Generating forecasts for SKU:', selectedSKU, 'Grok API enabled:', aiForecastModelOptimizationEnabled);
+    console.log('useForecastEngine: Generating forecasts for SKU:', selectedSKU, 'AI model optimization enabled:', aiForecastModelOptimizationEnabled);
     setIsGenerating(true);
     
     try {

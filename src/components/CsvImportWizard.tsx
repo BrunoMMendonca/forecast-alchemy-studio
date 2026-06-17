@@ -1017,7 +1017,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         headers['Authorization'] = `Bearer ${sessionToken}`;
       }
       
-      const response = await fetch('/api/grok-transform', {
+      const response = await fetch('/api/ai-csv/transform', {
         method: 'POST',
         headers,
         body: JSON.stringify({ 
@@ -1213,7 +1213,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         configHeaders['Authorization'] = `Bearer ${configSessionToken}`;
       }
       
-      const response = await fetch('/api/grok-generate-config', {
+      const response = await fetch('/api/ai-csv/generate-config', {
         method: 'POST',
         headers: configHeaders,
         body: JSON.stringify({ 
@@ -1246,7 +1246,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
 
       // Apply configuration to full CSV
       setConfigProcessingStage('applying_config');
-      const applyResponse = await fetch('/api/apply-config', {
+      const applyResponse = await fetch('/api/ai-csv/apply-config', {
         method: 'POST',
         headers: configHeaders,
         body: JSON.stringify({ csvData: originalCsv, config: result.config })

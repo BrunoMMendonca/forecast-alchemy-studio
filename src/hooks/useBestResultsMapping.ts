@@ -277,10 +277,6 @@ export function useBestResultsMapping(
         const paramKeys = m.parameters ? Object.keys(m.parameters) : [];
         return !foundModelTypes.has(m.id) && paramKeys.length > 0;
       });
-      if (missingModels.length > 0) {
-        // eslint-disable-next-line no-console
-       //console.warn('[useBestResultsMapping] No results for models:', missingModels.map(m => m.id), 'for SKU:', selectedSKU, 'datasetId:', datasetId);
-      }
       // For each model, determine the best method and winner
       let bestModelId: string | null = null;
       let bestModelMethod: string | null = null;

@@ -274,7 +274,7 @@ class OptimizationWorker {
       if (optimizationType === 'grid') {
         results = await this.gridOptimizer.runGridSearch(data, modelTypes, progressCallback, frequency, seasonalPeriod);
       } else if (optimizationType === 'ai') {
-        results = await this.runAIOptimization(data, modelTypes, progressCallback);
+        throw new Error('AI optimization jobs are disabled. Use grid optimization.');
       } else {
         throw new Error(`Unknown optimization type: ${optimizationType}`);
       }

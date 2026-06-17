@@ -130,7 +130,7 @@ class AIService {
 
 export const aiService = new AIService({
   enabled: true,
-  model: 'grok-3',
+  model: 'csv-import-assistant',
   interactiveMode: true,
   confidenceThreshold: 0.8
 }); 
