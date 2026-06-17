@@ -20,33 +20,15 @@ const CsvMappingReviewStep: React.FC<CsvMappingReviewStepProps> = ({ onProceed, 
   const [isEditMode, setIsEditMode] = useState(false);
   const [editedColumnRoles, setEditedColumnRoles] = useState<string[]>([]);
 
-  if (!csvImportData) {
-    return (
-      <div className="space-y-6">
-        <Alert>
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>
-            No CSV mapping data found. Please upload a CSV file first.
-          </AlertDescription>
-        </Alert>
-        <div className="flex justify-between">
-          <Button variant="outline" onClick={onBack}>
-            Back
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
   const {
-    headers,
+    headers = [],
     columnMappings,
     finalColumnRoles,
     csvFileName,
     dateFormat,
     numberFormat,
     separator
-  } = csvImportData;
+  } = csvImportData || {};
 
   const hasExistingMappings = fieldMappings.length > 0;
   const isSkippable = setupFlow?.csvImportSkippable;
@@ -110,6 +92,24 @@ const CsvMappingReviewStep: React.FC<CsvMappingReviewStepProps> = ({ onProceed, 
     }
     setIsEditMode(false);
   };
+
+  if (!csvImportData) {
+    return (
+      <div className="space-y-6">
+        <Alert>
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>
+            No CSV mapping data found. Please upload a CSV file first.
+          </AlertDescription>
+        </Alert>
+        <div className="flex justify-between">
+          <Button variant="outline" onClick={onBack}>
+            Back
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

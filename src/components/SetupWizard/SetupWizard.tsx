@@ -11,7 +11,7 @@ import { Alert, AlertDescription } from '../ui/alert';
 import { Progress } from '../ui/progress';
 import { Switch } from '../ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
-import { CheckCircle, Building2, MapPin, Calendar, Upload, ArrowRight, ArrowLeft, Loader2, LogOut, Search, Info, Landmark, Trash2, Menu, X, FileText } from 'lucide-react';
+import { CheckCircle, Building2, MapPin, Calendar, Upload, ArrowRight, ArrowLeft, LogOut, Search, Info, Landmark, Trash2, Menu, X, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import countries from 'i18n-iso-countries';
 import moment from 'moment-timezone';
@@ -63,7 +63,6 @@ const SetupWizard: React.FC = () => {
   const [countryOpen, setCountryOpen] = useState(false);
   const [currencySearch, setCurrencySearch] = useState('');
   const [currencyOpen, setCurrencyOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [showStepNavigation, setShowStepNavigation] = useState(false);
   const [showImportedCsvList, setShowImportedCsvList] = useState(false);
   
@@ -118,45 +117,7 @@ const SetupWizard: React.FC = () => {
     };
   }, []);
   
-  // Use Zustand store with error handling
-  let storeData: any = null;
-  try {
-    storeData = useSetupWizardStore();
-  } catch (err) {
-    console.error('Failed to load setup wizard store:', err);
-    setError('Failed to load setup wizard. Please refresh the page.');
-  }
-
-  // If there's an error, show error UI
-  if (error) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-slate-50 to-blue-100">
-        <div className="text-center max-w-md mx-auto p-6">
-          <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
-            <strong>Error:</strong> {error}
-          </div>
-          <Button 
-            onClick={() => window.location.reload()} 
-            className="bg-blue-600 hover:bg-blue-700"
-          >
-            Refresh Page
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  // If store is not available, show loading
-  if (!storeData) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-slate-50 to-blue-100">
-        <div className="text-center">
-          <Loader2 className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></Loader2>
-          <p className="text-slate-600">Loading setup wizard...</p>
-        </div>
-      </div>
-    );
-  }
+  const storeData: any = useSetupWizardStore();
 
   const {
     // Data
@@ -247,7 +208,7 @@ const SetupWizard: React.FC = () => {
     loadDbDivisionsIntoPending,
     loadDbClustersIntoPending,
     removeImportedCsv
-  } = storeData || {};
+  } = storeData;
 
   // Get pending divisions and clusters from orgStructure
   const pendingDivisions = orgStructure?.pendingDivisions || [];

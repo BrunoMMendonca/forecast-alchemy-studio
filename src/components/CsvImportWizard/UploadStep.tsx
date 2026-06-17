@@ -104,6 +104,22 @@ export const UploadStep: React.FC<UploadStepProps> = ({
   const { isLoading, error: detectError, refreshDatasets, setLastLoadedDataset } = useExistingDataDetection();
   const { toast } = useToast();
 
+  const getImportedCsvForDataset = (dataset: any) => {
+    const multipleCsvImport = setupWizardStore.orgStructure.multipleCsvImport;
+
+    if (!multipleCsvImport.isEnabled || multipleCsvImport.importedCsvs.length === 0) {
+      return null;
+    }
+
+    return multipleCsvImport.importedCsvs.find(
+      csv => csv.fileName === dataset.filename || csv.fileName === dataset.name
+    ) || null;
+  };
+
+  const isMultipleCsvDataset = (dataset: any) => {
+    return (context as string) === 'setup' && Boolean(getImportedCsvForDataset(dataset));
+  };
+
   const frequencyOptions = [
     { value: 'daily', label: 'Daily' },
     { value: 'weekly', label: 'Weekly' },
@@ -391,22 +407,12 @@ export const UploadStep: React.FC<UploadStepProps> = ({
                               disabled={isLoaded}
                             >
                               <Trash2 className="w-4 h-4 mr-1" />
-                              {(context as string) === 'setup' ? 
-                                (() => {
-                                  const setupWizardStore = useSetupWizardStore();
-                                  const isMultipleCsvScenario = setupWizardStore.orgStructure.multipleCsvImport.isEnabled && 
-                                                               setupWizardStore.orgStructure.multipleCsvImport.importedCsvs.length > 0;
-                                  const importedCsv = isMultipleCsvScenario ? 
-                                    setupWizardStore.orgStructure.multipleCsvImport.importedCsvs.find(
-                                      csv => csv.fileName === dataset.filename || csv.fileName === dataset.name
-                                    ) : null;
-                                  
-                                  return isMultipleCsvScenario && importedCsv ? 'Remove CSV' : 'Clear CSV';
-                                })()
+                              {(context as string) === 'setup'
+                                ? (isMultipleCsvDataset(dataset) ? 'Remove CSV' : 'Clear CSV')
                                 : 'Delete'}
                             </Button>
                           </TooltipTrigger>
-                          {(context as string) === 'setup' && setupWizardStore?.orgStructure?.csvImportData?.csvFileName && (
+                          {(context as string) === 'setup' && setupWizardStore.orgStructure.csvImportData?.csvFileName && (
                             <TooltipContent>
                               <p>Clear CSV file: {setupWizardStore.orgStructure.csvImportData.csvFileName}</p>
                             </TooltipContent>
@@ -417,35 +423,17 @@ export const UploadStep: React.FC<UploadStepProps> = ({
                     <AlertDialogContent>
                       <AlertDialogHeader>
                         <AlertDialogTitle>
-                          {(context as string) === 'setup' ? 
-                            (() => {
-                              const setupWizardStore = useSetupWizardStore();
-                              const isMultipleCsvScenario = setupWizardStore.orgStructure.multipleCsvImport.isEnabled && 
-                                                           setupWizardStore.orgStructure.multipleCsvImport.importedCsvs.length > 0;
-                              const importedCsv = isMultipleCsvScenario ? 
-                                setupWizardStore.orgStructure.multipleCsvImport.importedCsvs.find(
-                                  csv => csv.fileName === dataset.filename || csv.fileName === dataset.name
-                                ) : null;
-                              
-                              return isMultipleCsvScenario && importedCsv ? 'Remove CSV from Import List' : 'Clear CSV Data';
-                            })()
+                          {(context as string) === 'setup'
+                            ? (isMultipleCsvDataset(dataset) ? 'Remove CSV from Import List' : 'Clear CSV Data')
                             : 'Delete Dataset'}
                         </AlertDialogTitle>
                         <AlertDialogDescription asChild>
                           <div>
                             {(context as string) === 'setup' ? (
                               (() => {
-                                const setupWizardStore = useSetupWizardStore();
-                                const isMultipleCsvScenario = setupWizardStore.orgStructure.multipleCsvImport.isEnabled && 
-                                                             setupWizardStore.orgStructure.multipleCsvImport.importedCsvs.length > 0;
-                                
-                                // Find if this is a specific CSV in the multiple import list
-                                const importedCsv = isMultipleCsvScenario ? 
-                                  setupWizardStore.orgStructure.multipleCsvImport.importedCsvs.find(
-                                    csv => csv.fileName === dataset.filename || csv.fileName === dataset.name
-                                  ) : null;
-                                
-                                if (isMultipleCsvScenario && importedCsv) {
+                                const importedCsv = getImportedCsvForDataset(dataset);
+
+                                if (importedCsv) {
                                   return (
                                     <>
                                       Are you sure you want to remove "{importedCsv.fileName}" from the import list? This will:
@@ -494,18 +482,8 @@ export const UploadStep: React.FC<UploadStepProps> = ({
                           onClick={() => handleDeleteDataset(dataset)}
                           className="bg-red-600 hover:bg-red-700"
                         >
-                          {(context as string) === 'setup' ? 
-                            (() => {
-                              const setupWizardStore = useSetupWizardStore();
-                              const isMultipleCsvScenario = setupWizardStore.orgStructure.multipleCsvImport.isEnabled && 
-                                                           setupWizardStore.orgStructure.multipleCsvImport.importedCsvs.length > 0;
-                              const importedCsv = isMultipleCsvScenario ? 
-                                setupWizardStore.orgStructure.multipleCsvImport.importedCsvs.find(
-                                  csv => csv.fileName === dataset.filename || csv.fileName === dataset.name
-                                ) : null;
-                              
-                              return isMultipleCsvScenario && importedCsv ? 'Remove CSV' : 'Clear CSV Data';
-                            })()
+                          {(context as string) === 'setup'
+                            ? (isMultipleCsvDataset(dataset) ? 'Remove CSV' : 'Clear CSV Data')
                             : 'Delete Dataset'}
                         </AlertDialogAction>
                       </AlertDialogFooter>

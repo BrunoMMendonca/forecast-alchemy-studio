@@ -42,7 +42,6 @@ export default tseslint.config(
       "no-case-declarations": "off",
       "prefer-const": "off",
       "no-prototype-builtins": "off",
-      "react-hooks/rules-of-hooks": "off",
       "react-hooks/exhaustive-deps": "off",
       "react-refresh/only-export-components": "off",
     },

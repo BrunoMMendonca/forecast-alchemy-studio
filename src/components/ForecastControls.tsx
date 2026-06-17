@@ -10,23 +10,24 @@ export const ForecastControls: React.FC = () => {
   
   const selectedSKU = useSKUStore(state => state.selectedSKU);
   const setSelectedSKU = useSKUStore(state => state.setSelectedSKU);
-  
-  const currentIndex = useSKUStore(state => state.skus.indexOf(state.selectedSKU));
+  const skus = useSKUStore(state => state.skus);
+  const descriptions = useSKUStore(state => state.descriptions);
+  const results = useSKUStore(state => state.results);
+  const currentIndex = skus.indexOf(selectedSKU);
   
   const handlePrevSKU = () => {
     if (currentIndex > 0) {
-      setSelectedSKU(useSKUStore(state => state.skus[currentIndex - 1]));
+      setSelectedSKU(skus[currentIndex - 1]);
     }
   };
   
   const handleNextSKU = () => {
-    if (currentIndex < useSKUStore(state => state.skus.length) - 1) {
-      setSelectedSKU(useSKUStore(state => state.skus[currentIndex + 1]));
+    if (currentIndex < skus.length - 1) {
+      setSelectedSKU(skus[currentIndex + 1]);
     }
   };
 
   const exportResults = () => {
-    const results = useSKUStore(state => state.results);
     if (results.length === 0) return;
 
     // Create CSV content
@@ -78,15 +79,12 @@ export const ForecastControls: React.FC = () => {
           <Select value={selectedSKU} onValueChange={setSelectedSKU}>
             <SelectTrigger className="w-48">
               <SelectValue placeholder="Select SKU">
-                {selectedSKU ? (() => {
-                  const desc = useSKUStore(state => state.descriptions?.[selectedSKU]);
-                  return desc ? `${selectedSKU} - ${desc}` : selectedSKU;
-                })() : ''}
+                {selectedSKU ? (descriptions?.[selectedSKU] ? `${selectedSKU} - ${descriptions[selectedSKU]}` : selectedSKU) : ''}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
-              {useSKUStore(state => state.skus).map(sku => {
-                const desc = useSKUStore(state => state.descriptions?.[sku]);
+              {skus.map(sku => {
+                const desc = descriptions?.[sku];
                 return (
                   <SelectItem key={sku} value={sku}>
                     {desc ? `${sku} - ${desc}` : sku}
@@ -99,7 +97,7 @@ export const ForecastControls: React.FC = () => {
             variant="outline" 
             size="sm" 
             onClick={handleNextSKU}
-            disabled={currentIndex === useSKUStore(state => state.skus.length) - 1}
+            disabled={currentIndex === skus.length - 1}
           >
             <ChevronRight className="h-4 w-4" />
           </Button>
