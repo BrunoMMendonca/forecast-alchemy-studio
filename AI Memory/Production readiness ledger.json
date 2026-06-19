@@ -142,7 +142,7 @@
       "id": "PRD-007",
       "priority": 7,
       "topic": "Large-company benchmark and synthetic CSV",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "A deterministic generator derives shape and fields from CSV example 1.csv.",
         "Generated fixtures support thousands of SKUs, multiple divisions/zones, long histories, lifecycle, and external features.",
@@ -150,8 +150,17 @@
         "Results include throughput, p50/p95 runtime, peak memory, failures, and reproducible parameters."
       ],
       "verification": ["npm run benchmark:generate", "npm run benchmark:large-company"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "Deterministic generator preserves the attached CSV byte-for-byte as its source fixture and produces 2,000 SKUs across 4 divisions, 5 sales zones, 120 months, lifecycle states, and 240,000 dated external-feature rows.",
+        "Four-worker benchmark normalized 240,000 observations and executed 6,000 seasonal-model tasks with zero failures; the recorded run measured 52,766 tasks/second, 0.019 ms p50, 0.075 ms p95, and 265,265,152 bytes peak RSS.",
+        "Generated benchmark data and results are local ignored artifacts; source shape, seed, parameters, checksums, generator, and executable validation are versioned.",
+        "npm run benchmark:generate",
+        "npm run benchmark:large-company",
+        "npm run test:ci-config",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["55943d2"]
     },
     {
       "id": "PRD-008",
