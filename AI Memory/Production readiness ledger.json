@@ -49,7 +49,7 @@
       "id": "PRD-003",
       "priority": 3,
       "topic": "Retire legacy organization and dataset lineage",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "Migration validation proves sales zones, assignments, sources, versions, cycles, jobs, forecasts, and finalizations are complete.",
         "Runtime code no longer reads or writes clusters, cluster_id, sop_cycle_datasets, parent_dataset_id, or obsolete lineage columns.",
@@ -57,8 +57,17 @@
         "Fresh schema and upgraded schema converge."
       ],
       "verification": ["npm run test:legacy-retirement", "npm run test:organization-workflow"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "Transactional migration preserved and scoped 35 dataset versions, 154 jobs, and 995 forecasts before dropping legacy structures.",
+        "Fresh and upgraded PostgreSQL schemas converge on the same legacy-free shape.",
+        "npm run test:legacy-retirement",
+        "npm run test:organization-workflow",
+        "npm run test:multi-division-import",
+        "npm run test:product-lifecycle-integration",
+        "npm run test:optimization-release",
+        "npm run build"
+      ],
+      "commits": ["a6cbcd6"]
     },
     {
       "id": "PRD-004",
