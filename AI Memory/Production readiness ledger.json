@@ -219,7 +219,7 @@
       "id": "PRD-010",
       "priority": 10,
       "topic": "Production ML artifact storage",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "Model artifacts use a storage abstraction with local and object-storage implementations.",
         "Database snapshots store immutable artifact references, checksums, size, format, and lineage rather than artifact payloads.",

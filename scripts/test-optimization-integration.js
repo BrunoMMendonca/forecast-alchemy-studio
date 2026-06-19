@@ -158,6 +158,17 @@ try {
     completed.rows[0].evaluation_snapshot.reproducibility.artifactReference.artifacts.length,
     1
   );
+  assert.equal(
+    completed.rows[0].evaluation_snapshot.reproducibility.artifactReference.inline,
+    false
+  );
+  const artifactReference =
+    completed.rows[0].evaluation_snapshot.reproducibility.artifactReference.artifacts[0];
+  assert.equal(artifactReference.companyId, scope.company_id);
+  assert.equal(artifactReference.checksumAlgorithm, 'sha256');
+  assert(artifactReference.sizeBytes > 0);
+  assert.equal(artifactReference.lineage.jobId, jobId);
+  assert.equal(artifactReference.state, undefined);
   assert.equal(completed.rows[0].scores.filter(score => score.isParameterWinner).length, 1);
   assert.equal(
     completed.rows[0].scores.find(score => score.isParameterWinner).evaluationStage,

@@ -15,6 +15,7 @@ import {
   buildFeatureSchema,
   prepareFeatureContext
 } from './features/ExternalFeatureContract.js';
+import { createArtifactStorage } from './artifacts/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -76,10 +77,12 @@ export class OptimizationWorker {
   constructor({
     gridOptimizer = new GridOptimizer(),
     forecastGenerator = generateForecastsFromOptimizationResults,
+    artifactStorage = createArtifactStorage(),
     resourceLimits = DEFAULT_RESOURCE_LIMITS
   } = {}) {
     this.gridOptimizer = gridOptimizer;
     this.forecastGenerator = forecastGenerator;
+    this.artifactStorage = artifactStorage;
     this.resourceLimits = { ...DEFAULT_RESOURCE_LIMITS, ...resourceLimits };
     this.isRunning = false;
     this.currentJobId = null;
@@ -553,10 +556,30 @@ export class OptimizationWorker {
           },
           client
         );
+        const artifactReferences = [];
+        for (const [artifactIndex, artifact] of generatedArtifacts.entries()) {
+          artifactReferences.push(await this.artifactStorage.put({
+            companyId: job.company_id,
+            artifact,
+            format: artifact.artifactFormat || 'forecast-alchemy-model/v1',
+            lineage: {
+              jobId: job.id,
+              optimizationId: job.optimization_id,
+              cycleId,
+              cycleZoneId,
+              datasetId,
+              sku,
+              modelId: artifact.modelId,
+              artifactIndex,
+              canonicalSeriesHash: canonicalSeries.snapshot.seriesHash,
+              cleaningSnapshotHash: jobData.cleaningSnapshotHash || null
+            }
+          }));
+        }
         evaluationSnapshot.reproducibility.artifactReference = {
-          storage: 'optimization_results.evaluation_snapshot',
-          inline: true,
-          artifacts: generatedArtifacts
+          storage: this.artifactStorage.driver,
+          inline: false,
+          artifacts: artifactReferences
         };
         resultValues[6] = JSON.stringify(evaluationSnapshot);
 
