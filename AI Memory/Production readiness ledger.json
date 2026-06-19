@@ -117,7 +117,7 @@
       "id": "PRD-006",
       "priority": 6,
       "topic": "Operational monitoring and alerts",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "Metrics expose queue depth, status counts, runtime, memory, worker concurrency, and stale leases.",
         "Health endpoints distinguish liveness from readiness.",

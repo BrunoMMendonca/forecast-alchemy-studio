@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
+import os from 'os';
 import {
   applyCleaningSnapshot,
   canonicalizeTimeSeries
@@ -47,6 +48,50 @@ export class OptimizationWorker {
     this.resourceLimits = { ...DEFAULT_RESOURCE_LIMITS, ...resourceLimits };
     this.isRunning = false;
     this.currentJobId = null;
+    this.workerId = process.env.OPTIMIZATION_WORKER_ID
+      || `${os.hostname()}:${process.pid}:${crypto.randomUUID()}`;
+    this.startedAt = new Date();
+    this.heartbeatTimer = null;
+  }
+
+  async recordHeartbeat(queryable = pgPool) {
+    const memory = process.memoryUsage();
+    await queryable.query(
+      `INSERT INTO optimization_worker_heartbeats (
+         worker_id, hostname, process_id, concurrency_limit, active_jobs,
+         memory_rss_bytes, started_at, last_seen_at, metadata
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP, $8)
+       ON CONFLICT (worker_id)
+       DO UPDATE SET
+         process_id = EXCLUDED.process_id,
+         concurrency_limit = EXCLUDED.concurrency_limit,
+         active_jobs = EXCLUDED.active_jobs,
+         memory_rss_bytes = EXCLUDED.memory_rss_bytes,
+         last_seen_at = CURRENT_TIMESTAMP,
+         metadata = EXCLUDED.metadata`,
+      [
+        this.workerId,
+        os.hostname(),
+        process.pid,
+        this.resourceLimits.globalConcurrency,
+        this.isRunning ? 1 : 0,
+        memory.rss,
+        this.startedAt.toISOString(),
+        {
+          currentJobId: this.currentJobId,
+          heapUsedBytes: memory.heapUsed,
+          nodeVersion: process.version,
+        }
+      ]
+    );
+  }
+
+  startHeartbeat(intervalMs = Number(process.env.OPTIMIZATION_HEARTBEAT_MS || 10000)) {
+    const heartbeat = () => this.recordHeartbeat()
+      .catch(error => console.error('[Worker] Heartbeat failed:', error.message));
+    heartbeat();
+    this.heartbeatTimer = setInterval(heartbeat, Math.max(5000, intervalMs));
+    this.heartbeatTimer.unref?.();
   }
 
   // Process optimization job
@@ -57,6 +102,7 @@ export class OptimizationWorker {
 
     this.isRunning = true;
     this.currentJobId = job.id;
+    await this.recordHeartbeat().catch(() => {});
 
     try {
       debugQuery('UPDATE optimization_jobs SET status = $1, started_at = $2, updated_at = $3 WHERE id = $4', ['running', new Date().toISOString(), new Date().toISOString(), job.id]);
@@ -570,6 +616,7 @@ export class OptimizationWorker {
     } finally {
       this.isRunning = false;
       this.currentJobId = null;
+      await this.recordHeartbeat().catch(() => {});
     }
   }
 
@@ -666,6 +713,7 @@ export class OptimizationWorker {
   startPolling(interval = 5000) { // Poll every 5 seconds
 
     // Poll immediately, then set interval
+    this.startHeartbeat();
     this.pollForJobs();
     setInterval(() => this.pollForJobs(), interval);
   }

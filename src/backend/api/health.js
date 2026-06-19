@@ -1,14 +1,49 @@
 import express from 'express';
 import { pgPool } from '../db.js';
+import { collectOperationalMetrics, renderPrometheusMetrics } from '../monitoring.js';
 
 const router = express.Router();
 
 // Health check endpoint
+router.get('/health/live', (req, res) => {
+  res.json({
+    status: 'alive',
+    timestamp: new Date().toISOString(),
+    uptimeSeconds: process.uptime(),
+    version: process.env.npm_package_version || '1.0.0'
+  });
+});
+
+router.get('/health/ready', async (req, res) => {
+  try {
+    await pgPool.query('SELECT 1');
+    const metrics = await collectOperationalMetrics();
+    const body = {
+      status: metrics.ready ? 'ready' : 'not_ready',
+      timestamp: new Date().toISOString(),
+      database: 'connected',
+      workers: metrics.workers,
+      queue: {
+        pending: metrics.queueDepth.pending,
+        running: metrics.queueDepth.running,
+        staleLeases: metrics.staleLeases,
+      }
+    };
+    res.status(metrics.ready ? 200 : 503).json(body);
+  } catch (error) {
+    console.error('Readiness check failed:', error);
+    res.status(503).json({
+      status: 'not_ready',
+      timestamp: new Date().toISOString(),
+      database: 'disconnected',
+      error: error.message
+    });
+  }
+});
+
 router.get('/health', async (req, res) => {
   try {
-    // Test database connection
-    const result = await pgPool.query('SELECT 1 as test');
-    
+    await pgPool.query('SELECT 1');
     res.json({
       status: 'healthy',
       timestamp: new Date().toISOString(),
@@ -16,13 +51,22 @@ router.get('/health', async (req, res) => {
       version: process.env.npm_package_version || '1.0.0'
     });
   } catch (error) {
-    console.error('Health check failed:', error);
-    res.status(500).json({
+    res.status(503).json({
       status: 'unhealthy',
       timestamp: new Date().toISOString(),
       database: 'disconnected',
       error: error.message
     });
+  }
+});
+
+router.get('/metrics', async (req, res) => {
+  try {
+    const metrics = await collectOperationalMetrics();
+    res.type('text/plain; version=0.0.4').send(renderPrometheusMetrics(metrics));
+  } catch (error) {
+    console.error('Metrics collection failed:', error);
+    res.status(503).type('text/plain').send('# metrics unavailable\n');
   }
 });
 

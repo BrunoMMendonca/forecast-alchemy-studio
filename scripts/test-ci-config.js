@@ -37,6 +37,7 @@ for (const script of [
   'test:model-selections',
   'test:optimization-migration',
   'test:override-dialog',
+  'test:monitoring',
   'test:e2e',
   'lint',
   'build',
