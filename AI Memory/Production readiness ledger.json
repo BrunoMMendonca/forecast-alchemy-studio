@@ -219,7 +219,7 @@
       "id": "PRD-010",
       "priority": 10,
       "topic": "Production ML artifact storage",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "Model artifacts use a storage abstraction with local and object-storage implementations.",
         "Database snapshots store immutable artifact references, checksums, size, format, and lineage rather than artifact payloads.",
@@ -227,8 +227,19 @@
         "Retention, missing-artifact, and checksum-failure behavior are tested."
       ],
       "verification": ["npm run test:artifact-storage"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "ArtifactStorage provides tenant-scoped local and S3-compatible implementations selected through production environment configuration.",
+        "Local writes use a private temporary file and atomic rename; content-addressed keys make repeated writes immutable and idempotent.",
+        "Evaluation snapshots store only storage driver, tenant-scoped key, SHA-256 checksum, size, format, lineage, and timestamp; model state is no longer inline.",
+        "Reads verify both size and checksum and distinguish missing artifacts from corrupted artifacts.",
+        "Executable retention tests prune older references while preserving the configured newest artifacts.",
+        "npm run test:artifact-storage",
+        "npm run test:optimization-integration",
+        "npm run test:ci-config",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["a8ad429"]
     },
     {
       "id": "PRD-011",
