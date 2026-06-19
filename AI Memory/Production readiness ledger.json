@@ -96,7 +96,7 @@
       "id": "PRD-005",
       "priority": 5,
       "topic": "Pull-request release gate",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "Every pull request runs ledger validation, migrations, unit/integration tests, E2E tests, lint, and production build.",
         "PostgreSQL and required services are reproducible in CI.",
@@ -104,8 +104,14 @@
         "Workflow concurrency cancels superseded runs."
       ],
       "verification": ["npm run test:ci-config"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "GitHub Actions pull-request workflow provisions PostgreSQL 16, initializes ordered migrations, and starts API, worker, and Vite services.",
+        "The gate executes ledger, migration, organization, lifecycle, model, optimization, security, selection, override, browser, lint, and production-build checks.",
+        "Workflow concurrency cancels superseded runs and uploads Playwright/service artifacts on failure.",
+        "npm run test:ci-config",
+        "npm run test:ci-release"
+      ],
+      "commits": ["a71cc70"]
     },
     {
       "id": "PRD-006",
