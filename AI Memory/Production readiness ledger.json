@@ -96,7 +96,7 @@
       "id": "PRD-005",
       "priority": 5,
       "topic": "Pull-request release gate",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "Every pull request runs ledger validation, migrations, unit/integration tests, E2E tests, lint, and production build.",
         "PostgreSQL and required services are reproducible in CI.",

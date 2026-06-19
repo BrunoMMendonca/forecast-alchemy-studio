@@ -1,0 +1,31 @@
+import { spawnSync } from 'node:child_process';
+
+const commands = [
+  ['npm', ['run', 'test:production-ledger']],
+  ['npm', ['run', 'test:legacy-retirement']],
+  ['npm', ['run', 'test:organization-workflow']],
+  ['npm', ['run', 'test:multi-division-import']],
+  ['npm', ['run', 'test:product-lifecycle-integration']],
+  ['npm', ['run', 'test:models']],
+  ['npm', ['run', 'test:optimization']],
+  ['npm', ['run', 'test:optimization-integration']],
+  ['npm', ['run', 'test:optimization-security']],
+  ['npm', ['run', 'test:model-selections']],
+  ['npm', ['run', 'test:optimization-migration']],
+  ['npm', ['run', 'test:override-dialog']],
+  ['npm', ['run', 'test:e2e']],
+  ['npm', ['run', 'lint', '--', '--quiet']],
+  ['npm', ['run', 'build']],
+];
+
+for (const [command, args] of commands) {
+  console.log(`\n[ci-release] ${command} ${args.join(' ')}`);
+  const result = spawnSync(command, args, {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: 'inherit',
+  });
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+console.log('\nPull-request release gate passed.');

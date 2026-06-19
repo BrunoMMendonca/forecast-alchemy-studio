@@ -27,7 +27,9 @@
     "test:production-ledger": "node scripts/check-production-ledger.js",
     "test:override-dialog": "node scripts/test-override-dialog.js",
     "test:legacy-retirement": "node --import=dotenv/config scripts/test-legacy-retirement.js",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:ci-release": "node scripts/run-ci-release.js",
+    "test:ci-config": "node scripts/test-ci-config.js"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
