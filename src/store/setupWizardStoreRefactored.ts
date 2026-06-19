@@ -180,6 +180,9 @@ interface SetupWizardState {
       value: string;
       phase: 'launch' | 'stable' | 'end-of-life';
       isCustom?: boolean;
+      sourceFile?: string;
+      sourceColumn?: string;
+      discoverySource?: string;
     }>;
     divisionUploadStyle?: 'combined' | 'separate';
     salesZoneUploadStyle?: 'combined' | 'separate';

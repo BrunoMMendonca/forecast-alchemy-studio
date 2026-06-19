@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {
   getDiscoveryHeaderVisibility,
   isLikelyDateHeader,
+  mergeDiscoveredLifecycleMappings,
+  suggestLifecyclePhase,
 } from '../src/components/SetupWizard/setupCsvDiscovery.ts';
 
 for (const header of [
@@ -39,4 +41,61 @@ assert.deepEqual(
   ['Division', '01/01/2022']
 );
 
-console.log('Setup CSV date-column detection and visibility checks passed.');
+assert.equal(suggestLifecyclePhase('New launch'), 'launch');
+assert.equal(suggestLifecyclePhase('Active'), 'stable');
+assert.equal(suggestLifecyclePhase('Sunsetting'), 'end-of-life');
+
+const lifecycleCsv = {
+  fileName: 'products.csv',
+  headers: ['SKU', 'Status'],
+  rows: [
+    { SKU: '1', Status: 'Launch' },
+    { SKU: '2', Status: 'Stable' },
+    { SKU: '3', Status: 'launch' },
+    { SKU: '4', Status: 'Sunset' },
+  ],
+};
+const initialMappings = mergeDiscoveredLifecycleMappings(
+  lifecycleCsv,
+  'Status',
+  [{ id: 'manual', value: 'Seasonal', phase: 'stable', isCustom: true }]
+);
+assert.deepEqual(
+  initialMappings.map(mapping => [mapping.value, mapping.phase]),
+  [
+    ['Seasonal', 'stable'],
+    ['Launch', 'launch'],
+    ['Stable', 'stable'],
+    ['Sunset', 'end-of-life'],
+  ]
+);
+
+const movedMappings = initialMappings.map(mapping => (
+  mapping.value === 'Launch' ? { ...mapping, phase: 'stable' } : mapping
+));
+const refreshedMappings = mergeDiscoveredLifecycleMappings(
+  {
+    ...lifecycleCsv,
+    rows: [
+      { SKU: '1', Status: 'Launch' },
+      { SKU: '2', Status: 'Discontinued' },
+    ],
+  },
+  'Status',
+  movedMappings
+);
+assert.deepEqual(
+  refreshedMappings.map(mapping => [mapping.value, mapping.phase]),
+  [
+    ['Seasonal', 'stable'],
+    ['Launch', 'stable'],
+    ['Discontinued', 'end-of-life'],
+  ]
+);
+
+assert.deepEqual(
+  mergeDiscoveredLifecycleMappings(lifecycleCsv, 'Missing', refreshedMappings),
+  [{ id: 'manual', value: 'Seasonal', phase: 'stable', isCustom: true }]
+);
+
+console.log('Setup CSV discovery checks passed.');

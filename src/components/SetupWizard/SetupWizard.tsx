@@ -278,9 +278,13 @@ const SetupWizard: React.FC = () => {
       aggregatableFields: (orgStructure.aggregatableFields || []).filter(
         (field: any) => field.discoverySource !== 'setup-csv-aggregatable'
       ),
+      lifecycleMappings: (orgStructure.lifecycleMappings || []).filter(
+        (mapping: any) => mapping.discoverySource !== 'setup-csv-lifecycle'
+      ),
     });
   }, [
     orgStructure.aggregatableFields,
+    orgStructure.lifecycleMappings,
     orgStructure.pendingClusters,
     orgStructure.pendingDivisions,
     safeSetOrgStructure,

@@ -206,3 +206,58 @@ export const mergeDiscoveredAggregatableFields = (
     }));
   return [...retained, ...discovered];
 };
+
+export type LifecyclePhase = 'launch' | 'stable' | 'end-of-life';
+
+export const suggestLifecyclePhase = (value: string): LifecyclePhase => {
+  const normalized = value.trim().toLowerCase().replace(/[_-]+/g, ' ');
+  const matches = (terms: string[]) => terms.some(term => normalized.includes(term));
+
+  if (matches([
+    'end of life', 'eol', 'sunset', 'discontinued', 'phase out', 'phaseout',
+    'obsolete', 'retired', 'decline',
+  ])) {
+    return 'end-of-life';
+  }
+  if (matches([
+    'launch', 'new', 'introduction', 'intro', 'emerging', 'pre launch',
+  ])) {
+    return 'launch';
+  }
+  return 'stable';
+};
+
+export const mergeDiscoveredLifecycleMappings = (
+  csv: SetupDiscoveryCsv,
+  column: string,
+  current: any[]
+) => {
+  const discoveredSource = 'setup-csv-lifecycle';
+  const retained = current.filter(mapping => mapping.discoverySource !== discoveredSource);
+  const retainedValues = new Set(
+    retained.map(mapping => String(mapping.value || '').trim().toLowerCase())
+  );
+  const previousDiscovered = new Map(
+    current
+      .filter(mapping => mapping.discoverySource === discoveredSource)
+      .map(mapping => [String(mapping.value || '').trim().toLowerCase(), mapping])
+  );
+  const values = csv.headers.includes(column) ? distinctColumnValues(csv, column) : [];
+  const discovered = values
+    .filter(value => !retainedValues.has(value.toLowerCase()))
+    .map(value => {
+      const previous = previousDiscovered.get(value.toLowerCase());
+      return {
+        id: previous?.id
+          || `csv-lifecycle-${encodeURIComponent(value.toLowerCase())}`,
+        value,
+        phase: previous?.phase || suggestLifecyclePhase(value),
+        isCustom: false,
+        sourceFile: csv.fileName,
+        sourceColumn: column,
+        discoverySource: discoveredSource,
+      };
+    });
+
+  return [...retained, ...discovered];
+};

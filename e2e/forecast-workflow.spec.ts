@@ -198,6 +198,9 @@ test('discovers setup structure from one CSV while preserving manual configurati
   await page.getByRole('switch', { name: 'Product lifecycle tracking' }).click();
   await expect(page.getByRole('combobox', { name: 'Expected lifecycle CSV column' }))
     .toHaveText(/Status/);
+  await expect(page.getByText('Stable', { exact: true })).toBeVisible();
+  await expect(page.getByText('Launch', { exact: true })).toBeVisible();
+  await expect(page.getByText('From CSV', { exact: true })).toHaveCount(2);
 
   await expect.poll(async () => {
     const persisted = await pgPool.query(
@@ -248,7 +251,17 @@ test('discovers setup structure from one CSV while preserving manual configurati
              AND key = 'organization_structure'
              AND value -> 'setupCsvMappings' ->> 'lifecycleColumn' = 'Status'
              AND value -> 'lifecycleField' ->> 'datasetColumn' = 'Status'
-         ) AS persisted_lifecycle`,
+         ) AS persisted_lifecycle,
+         EXISTS (
+           SELECT 1
+           FROM company_settings,
+             jsonb_array_elements(value -> 'lifecycleMappings') AS mapping
+           WHERE company_id = $1
+             AND key = 'organization_structure'
+             AND mapping ->> 'value' = 'Launch'
+             AND mapping ->> 'phase' = 'launch'
+             AND mapping ->> 'discoverySource' = 'setup-csv-lifecycle'
+         ) AS persisted_lifecycle_value`,
       [fixture.companyId]
     );
     return persisted.rows[0];
@@ -260,5 +273,6 @@ test('discovers setup structure from one CSV while preserving manual configurati
     persisted_zone_mapping: true,
     persisted_color: true,
     persisted_lifecycle: true,
+    persisted_lifecycle_value: true,
   });
 });

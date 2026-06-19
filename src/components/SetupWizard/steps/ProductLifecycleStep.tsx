@@ -19,6 +19,7 @@ interface LifecycleMapping {
   value: string;
   phase: 'launch' | 'stable' | 'end-of-life';
   isCustom?: boolean;
+  discoverySource?: string;
 }
 
 export const ProductLifecycleStep: React.FC<ProductLifecycleStepProps> = ({
@@ -212,6 +213,11 @@ export const ProductLifecycleStep: React.FC<ProductLifecycleStepProps> = ({
                               Custom
                             </Badge>
                           )}
+                          {mapping.discoverySource === 'setup-csv-lifecycle' && (
+                            <Badge variant="outline" className="text-xs">
+                              From CSV
+                            </Badge>
+                          )}
                         </div>
                         {mapping.isCustom && (
                           <Button
@@ -242,9 +248,10 @@ export const ProductLifecycleStep: React.FC<ProductLifecycleStepProps> = ({
             <h4 className="font-medium text-blue-900 mb-2">How to use:</h4>
             <ul className="text-sm text-blue-800 space-y-1">
               <li>• Drag and drop values between phases to reorganize them</li>
+              <li>• Values discovered in the selected lifecycle CSV column appear automatically</li>
               <li>• Add custom values using the form above</li>
               <li>• Remove custom values by clicking the X button</li>
-              <li>• Default values cannot be removed but can be moved</li>
+              <li>• CSV values cannot be removed here but can be moved</li>
             </ul>
           </div>
         </CardContent>

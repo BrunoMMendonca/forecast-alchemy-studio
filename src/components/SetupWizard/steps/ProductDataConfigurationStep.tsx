@@ -17,6 +17,7 @@ import { Checkbox } from '../../ui/checkbox';
 import { SetupCsvDiscoveryPanel } from '../components/SetupCsvDiscoveryPanel';
 import {
   mergeDiscoveredAggregatableFields,
+  mergeDiscoveredLifecycleMappings,
   getDiscoveryHeaderVisibility,
   suggestColumn,
   type SetupDiscoveryCsv,
@@ -133,6 +134,27 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
     orgStructure.enableLifecycleTracking,
     orgStructure.lifecycleField?.datasetColumn,
     orgStructure.setupCsvMappings,
+    setOrgStructure,
+  ]);
+
+  useEffect(() => {
+    if (!discoveryCsv || !orgStructure.enableLifecycleTracking) return;
+    const lifecycleColumn = orgStructure.lifecycleField?.datasetColumn || '';
+    const currentMappings = Array.isArray(orgStructure.lifecycleMappings)
+      ? orgStructure.lifecycleMappings
+      : [];
+    const nextMappings = mergeDiscoveredLifecycleMappings(
+      discoveryCsv,
+      lifecycleColumn,
+      currentMappings
+    );
+    if (JSON.stringify(nextMappings) === JSON.stringify(currentMappings)) return;
+    setOrgStructure({ lifecycleMappings: nextMappings });
+  }, [
+    discoveryCsv,
+    orgStructure.enableLifecycleTracking,
+    orgStructure.lifecycleField?.datasetColumn,
+    orgStructure.lifecycleMappings,
     setOrgStructure,
   ]);
 
@@ -399,7 +421,8 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
                 />
               )}
               <p className="text-xs text-gray-500">
-                This column is mapped as a specialized ∑ product attribute with canonical lifecycle states.
+                Distinct values from this column are added below automatically. This column is
+                mapped as a specialized ∑ product attribute with canonical lifecycle states.
               </p>
             </div>
             <ProductLifecycleStep
