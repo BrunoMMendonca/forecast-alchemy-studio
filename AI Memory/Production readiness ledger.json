@@ -245,7 +245,7 @@
       "id": "PRD-011",
       "priority": 11,
       "topic": "Frontend code splitting and bundle budget",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "Major routes and heavy forecasting surfaces load lazily.",
         "Vendor chunks are deterministic and cacheable.",
@@ -253,8 +253,18 @@
         "Loading and error states are covered by browser tests."
       ],
       "verification": ["npm run test:bundle-budget", "npm run build"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "Public, authentication, organization setup, application shell, and forecast routes are loaded through React.lazy with explicit loading and recoverable error states.",
+        "Heavy forecast and setup surfaces are absent from the initial module graph and remain independently cacheable dynamic chunks.",
+        "Stable React, Radix, MUI, motion, and date vendor chunk rules improve long-term caching without forcing chart code into the entry graph.",
+        "The production build reduced initial JavaScript from approximately 3.6 MB to 648,912 bytes across three chunks, below the enforced 850,000-byte budget.",
+        "Chromium tests verify delayed route loading, failed-chunk recovery, and the full upload-to-finalization workflow after code splitting.",
+        "npm run test:bundle-budget",
+        "npm run test:e2e",
+        "npm run test:ci-config",
+        "npm run lint -- --quiet"
+      ],
+      "commits": ["2b987aa"]
     }
   ]
 }
