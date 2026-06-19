@@ -117,7 +117,7 @@
       "id": "PRD-006",
       "priority": 6,
       "topic": "Operational monitoring and alerts",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "Metrics expose queue depth, status counts, runtime, memory, worker concurrency, and stale leases.",
         "Health endpoints distinguish liveness from readiness.",
@@ -125,8 +125,18 @@
         "Metrics and alerts have executable tests."
       ],
       "verification": ["npm run test:monitoring"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "Prometheus metrics expose queue status/depth, oldest pending age, failure ratio, average/p95/running runtime, stale leases, worker count/concurrency/activity/memory, API memory, and readiness.",
+        "Workers publish durable heartbeats with process identity, active job, concurrency, and memory data.",
+        "Liveness and readiness endpoints are separate; readiness requires PostgreSQL and worker capacity whenever work is queued.",
+        "Prometheus alert rules cover failures, queue age, stale leases, memory pressure, and unavailable workers.",
+        "npm run test:monitoring",
+        "npm run test:optimization-integration",
+        "npm run test:optimization-security",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["5929869"]
     },
     {
       "id": "PRD-007",
