@@ -73,7 +73,7 @@
       "id": "PRD-004",
       "priority": 4,
       "topic": "Browser end-to-end forecast workflow",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "A browser test covers upload, cleaning approval, optimization, model selection, and zone finalization.",
         "The test uses an isolated tenant fixture and cleans up after itself.",
@@ -81,8 +81,16 @@
         "The test runs headlessly in CI."
       ],
       "verification": ["npm run test:e2e"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "Chromium test performs CSV upload, cycle creation, cleaning approval, optimization, persisted model selection, review, and independent zone finalization.",
+        "Fixture creates a dedicated tenant/session and explicitly removes all company- and user-scoped rows after each run.",
+        "Playwright retains screenshots, traces, and videos on failure and runs headlessly by default.",
+        "npm run test:e2e",
+        "npm run test:model-selections",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["0336c7c"]
     },
     {
       "id": "PRD-005",
