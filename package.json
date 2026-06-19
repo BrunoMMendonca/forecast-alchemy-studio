@@ -24,7 +24,8 @@
     "test:product-lifecycle": "node scripts/test-product-lifecycle.js",
     "test:product-lifecycle-integration": "node --import=dotenv/config scripts/test-product-lifecycle-integration.js",
     "test:multi-division-import": "node --import=dotenv/config scripts/test-multi-division-import.js",
-    "test:production-ledger": "node scripts/check-production-ledger.js"
+    "test:production-ledger": "node scripts/check-production-ledger.js",
+    "test:override-dialog": "node scripts/test-override-dialog.js"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

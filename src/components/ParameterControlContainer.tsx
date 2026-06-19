@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { ChevronDown, ChevronRight, Settings } from 'lucide-react';
+import { Settings } from 'lucide-react';
 import { ModelConfig, SalesData } from '@/types/forecast';
 import { ParameterBadges } from './ParameterBadges';
 import { ParameterSliders } from './ParameterSliders';
-import { ParameterStatusDisplay } from './ParameterStatusDisplay';
+import { OverrideReasonDialog } from './OverrideReasonDialog';
 import { useModelUIStore, ModelMethod } from '@/store/optimizationStore';
 
 interface ParameterControlContainerProps {
@@ -20,6 +19,13 @@ interface ParameterControlContainerProps {
   filePath: string;
   uuid: string;
   cycleZoneId?: number;
+}
+
+interface PendingOverride {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  apply: (reason: string) => Promise<void>;
 }
 
 export const ParameterControlContainer: React.FC<ParameterControlContainerProps> = ({
@@ -40,6 +46,7 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
   const setSelectedMethod = useModelUIStore(state => state.setSelectedMethod);
   const setParameters = useModelUIStore(state => state.setParameters);
   const manualReasonRef = useRef<string | null>(null);
+  const [pendingOverride, setPendingOverride] = useState<PendingOverride | null>(null);
 
   const persistSelection = useCallback(async (
     method: ModelMethod,
@@ -139,15 +146,24 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
   const handlePreferenceChange = async (newMethod: ModelMethod) => {
     console.log('[handlePreferenceChange] Attempting to set method:', newMethod, 'for', { filePath, uuid, selectedSKU, modelId: model.id });
     if (localSelectedMethod === newMethod) return;
-    let reason = manualReasonRef.current;
-    if (newMethod === 'manual' && !reason) {
-      reason = window.prompt('Why are you overriding the optimized model parameters?')?.trim() || null;
-      if (!reason) return;
-      manualReasonRef.current = reason;
-    }
     const parameters = modelUI?.[newMethod]?.parameters || {};
+    if (newMethod === 'manual' && !manualReasonRef.current) {
+      setPendingOverride({
+        title: 'Use manual model parameters',
+        description: 'Record why these parameters should replace the optimized recommendation. Your draft is saved automatically.',
+        confirmLabel: 'Use manual parameters',
+        apply: async reason => {
+          await persistSelection(newMethod, parameters, reason);
+          manualReasonRef.current = reason;
+          setSelectedMethod(filePath, uuid, selectedSKU, model.id, newMethod);
+          if (onMethodSelection) onMethodSelection(newMethod);
+          else onResetToManual();
+        }
+      });
+      return;
+    }
     try {
-      await persistSelection(newMethod, parameters, reason);
+      await persistSelection(newMethod, parameters, manualReasonRef.current);
     } catch (error) {
       console.error('[model-selection] Save failed:', error);
       return;
@@ -174,18 +190,19 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
   // Handler for copying best to manual
   const handleCopyBestToManual = () => {
     if (!bestParams) return;
-    const reason = window.prompt('Why are you creating a manual override from these parameters?')?.trim();
-    if (!reason) return;
-    manualReasonRef.current = reason;
-    setParameters(filePath, uuid, selectedSKU, model.id, 'manual', { parameters: { ...bestParams } });
-    setSelectedMethod(filePath, uuid, selectedSKU, model.id, 'manual');
-    persistSelection('manual', bestParams, reason)
-      .catch(error => console.error('[model-selection] Save failed:', error));
-    if (onMethodSelection) {
-      onMethodSelection('manual');
-    } else {
-      onResetToManual();
-    }
+    setPendingOverride({
+      title: 'Create a manual override',
+      description: 'Explain why the optimized parameters should become an editable manual selection. Your draft is saved automatically.',
+      confirmLabel: 'Create manual override',
+      apply: async reason => {
+        await persistSelection('manual', bestParams, reason);
+        manualReasonRef.current = reason;
+        setParameters(filePath, uuid, selectedSKU, model.id, 'manual', { parameters: { ...bestParams } });
+        setSelectedMethod(filePath, uuid, selectedSKU, model.id, 'manual');
+        if (onMethodSelection) onMethodSelection('manual');
+        else onResetToManual();
+      }
+    });
   };
 
   // If model has no parameters, don't render anything
@@ -239,11 +256,16 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
               };
               setParameters(filePath, uuid, selectedSKU, model.id, localSelectedMethod, { parameters: nextParameters });
               if (localSelectedMethod === 'manual' && !manualReasonRef.current) {
-                manualReasonRef.current = window.prompt(
-                  'Why are you overriding the optimized model parameters?'
-                )?.trim() || null;
-              }
-              if (localSelectedMethod !== 'manual' || manualReasonRef.current) {
+                setPendingOverride({
+                  title: 'Explain this parameter override',
+                  description: 'Record why this manual parameter change is needed. The edited value will be saved when you confirm.',
+                  confirmLabel: 'Save parameter override',
+                  apply: async reason => {
+                    await persistSelection('manual', nextParameters, reason);
+                    manualReasonRef.current = reason;
+                  }
+                });
+              } else {
                 persistSelection(localSelectedMethod, nextParameters)
                   .catch(error => console.error('[model-selection] Save failed:', error));
               }
@@ -257,6 +279,26 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
           {/* TODO: Reimplement optimization reasoning/expansion logic in new structure if needed */}
         </div>
       </CardContent>
+      <OverrideReasonDialog
+        open={Boolean(pendingOverride)}
+        draftKey={[
+          cycleZoneId || 'workspace',
+          selectedSKU,
+          model.id,
+          pendingOverride?.title || 'manual'
+        ].join(':')}
+        initialReason={manualReasonRef.current}
+        title={pendingOverride?.title || 'Explain this override'}
+        description={pendingOverride?.description || 'Record the reason for this manual selection.'}
+        confirmLabel={pendingOverride?.confirmLabel}
+        onOpenChange={open => {
+          if (!open) setPendingOverride(null);
+        }}
+        onConfirm={async reason => {
+          if (!pendingOverride) return;
+          await pendingOverride.apply(reason);
+        }}
+      />
     </Card>
   );
 };

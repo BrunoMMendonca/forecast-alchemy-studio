@@ -28,7 +28,7 @@
       "id": "PRD-002",
       "priority": 2,
       "topic": "Autosaved override-reason dialog",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "No production UI uses window.prompt for override reasons.",
         "Manual override reasons are edited in an accessible dialog.",
