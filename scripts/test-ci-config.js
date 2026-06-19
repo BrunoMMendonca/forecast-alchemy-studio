@@ -38,6 +38,7 @@ for (const script of [
   'test:optimization-migration',
   'test:override-dialog',
   'test:monitoring',
+  'benchmark:large-company',
   'test:e2e',
   'lint',
   'build',

@@ -20,6 +20,8 @@ dist-ssr
 uploads/
 playwright-report/
 test-results/
+test-data/generated/
+benchmark/results/
 
 # Editor directories and files
 .vscode/*

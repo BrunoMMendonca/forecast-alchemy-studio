@@ -142,7 +142,7 @@
       "id": "PRD-007",
       "priority": 7,
       "topic": "Large-company benchmark and synthetic CSV",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "A deterministic generator derives shape and fields from CSV example 1.csv.",
         "Generated fixtures support thousands of SKUs, multiple divisions/zones, long histories, lifecycle, and external features.",
