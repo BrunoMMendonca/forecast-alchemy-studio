@@ -1,19 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { lazy, useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
-import Index from '@/pages/Index';
-import OnboardingPage from '@/pages/OnboardingPage';
-import RegisterPage from '@/pages/RegisterPage';
-import ForecastPage from '@/pages/ForecastPage';
-import NotFound from '@/pages/NotFound';
-import { MainLayout } from '@/components/MainLayout';
 import { OptimizationStatusProvider } from '@/contexts/OptimizationStatusContext';
-import AuthFlow from '@/components/AuthFlow';
-import SetupWizard from '@/components/SetupWizard/SetupWizard';
+import { LazyRouteBoundary } from '@/components/LazyRouteBoundary';
 import { create } from 'zustand';
+
+const Index = lazy(() => import('@/pages/Index'));
+const OnboardingPage = lazy(() => import('@/pages/OnboardingPage'));
+const RegisterPage = lazy(() => import('@/pages/RegisterPage'));
+const ForecastPage = lazy(() => import('@/pages/ForecastPage'));
+const NotFound = lazy(() => import('@/pages/NotFound'));
+const AuthFlow = lazy(() => import('@/components/AuthFlow'));
+const SetupWizard = lazy(() => import('@/components/SetupWizard/SetupWizard'));
+const MainLayout = lazy(() =>
+  import('@/components/MainLayout').then(module => ({ default: module.MainLayout }))
+);
 
 // TypeScript interface for setup state
 interface SetupState {
@@ -228,7 +232,8 @@ const App = () => {
           <Toaster />
           <Sonner />
           <BrowserRouter>
-            <Routes>
+            <LazyRouteBoundary>
+              <Routes>
               {/* Public routes */}
               <Route path="/" element={<Index />} />
               <Route path="/onboarding" element={<OnboardingPage />} />
@@ -265,7 +270,8 @@ const App = () => {
               </Route>
               
               <Route path="*" element={<NotFound />} />
-            </Routes>
+              </Routes>
+            </LazyRouteBoundary>
           </BrowserRouter>
         </OptimizationStatusProvider>
       </TooltipProvider>

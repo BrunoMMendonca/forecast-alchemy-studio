@@ -35,7 +35,8 @@
     "benchmark:large-company": "npm run benchmark:generate && node scripts/benchmark-large-company.js",
     "test:model-diagnostics": "node scripts/test-model-diagnostics.js",
     "test:external-features": "node --import=dotenv/config scripts/test-external-features.js",
-    "test:artifact-storage": "node scripts/test-artifact-storage.js"
+    "test:artifact-storage": "node scripts/test-artifact-storage.js",
+    "test:bundle-budget": "npm run build && node scripts/test-bundle-budget.js"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1073.0",

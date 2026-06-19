@@ -10,6 +10,7 @@ const commands = [
   ['npm', ['run', 'test:model-diagnostics']],
   ['npm', ['run', 'test:external-features']],
   ['npm', ['run', 'test:artifact-storage']],
+  ['npm', ['run', 'test:bundle-budget']],
   ['npm', ['run', 'test:optimization']],
   ['npm', ['run', 'test:optimization-integration']],
   ['npm', ['run', 'test:optimization-security']],
@@ -20,7 +21,6 @@ const commands = [
   ['npm', ['run', 'benchmark:large-company']],
   ['npm', ['run', 'test:e2e']],
   ['npm', ['run', 'lint', '--', '--quiet']],
-  ['npm', ['run', 'build']],
 ];
 
 for (const [command, args] of commands) {

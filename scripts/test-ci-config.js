@@ -34,6 +34,7 @@ for (const script of [
   'test:model-diagnostics',
   'test:external-features',
   'test:artifact-storage',
+  'test:bundle-budget',
   'test:optimization',
   'test:optimization-integration',
   'test:optimization-security',
@@ -44,7 +45,6 @@ for (const script of [
   'benchmark:large-company',
   'test:e2e',
   'lint',
-  'build',
 ]) {
   assert.match(
     fs.readFileSync(path.join(root, 'scripts', 'run-ci-release.js'), 'utf8'),

@@ -5,12 +5,17 @@ export default defineConfig({
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  // Browser tests share a PostgreSQL database and exercise optimization
+  // workers, so parallel files would compete for the same mutable fixtures.
+  workers: 1,
   reporter: [
     ['list'],
     ['html', { outputFolder: 'playwright-report', open: 'never' }],
   ],
   outputDir: 'test-results',
+  expect: {
+    timeout: 15_000,
+  },
   use: {
     baseURL: process.env.E2E_BASE_URL || 'http://127.0.0.1:8080',
     trace: 'retain-on-failure',

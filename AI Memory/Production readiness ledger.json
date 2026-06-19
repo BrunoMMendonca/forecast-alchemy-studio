@@ -245,7 +245,7 @@
       "id": "PRD-011",
       "priority": 11,
       "topic": "Frontend code splitting and bundle budget",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "Major routes and heavy forecasting surfaces load lazily.",
         "Vendor chunks are deterministic and cacheable.",

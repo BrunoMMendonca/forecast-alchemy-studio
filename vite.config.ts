@@ -33,5 +33,28 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(__dirname, "./src"),
       },
     },
+    build: {
+      manifest: true,
+      // Large forecasting/setup surfaces are lazy route chunks. Keep the
+      // warning above their measured size while the initial graph has a
+      // separate, stricter machine-enforced budget.
+      chunkSizeWarningLimit: 1200,
+      rollupOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined;
+            if (id.includes('react-dom') || id.includes('/react/')
+              || id.includes('react-router') || id.includes('scheduler')) {
+              return 'react-vendor';
+            }
+            if (id.includes('@mui') || id.includes('@emotion')) return 'mui-vendor';
+            if (id.includes('@radix-ui')) return 'radix-vendor';
+            if (id.includes('framer-motion')) return 'motion-vendor';
+            if (id.includes('date-fns')) return 'date-vendor';
+            return undefined;
+          },
+        },
+      },
+    },
   };
 });

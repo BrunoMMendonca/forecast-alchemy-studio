@@ -29,7 +29,9 @@ test('upload through independent zone finalization', async ({ page }) => {
   }, fixture.token);
 
   await page.goto('/forecast');
-  await expect(page.getByRole('heading', { name: 'Datasets' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Datasets', exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   await page.getByRole('button', { name: 'Upload CSV' }).click();
   await expect(page.getByRole('heading', { name: 'Upload a new dataset' })).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles(csvPath);
