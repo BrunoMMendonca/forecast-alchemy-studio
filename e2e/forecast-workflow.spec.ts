@@ -10,6 +10,7 @@ import { pgPool } from '../src/backend/db.js';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const csvPath = path.join(directory, 'data', 'forecast-workflow.csv');
+const setupDiscoveryPath = path.join(directory, 'data', 'setup-discovery.csv');
 let fixture: ForecastTenantFixture;
 
 test.beforeAll(async () => {
@@ -26,6 +27,7 @@ test('upload through independent zone finalization', async ({ page }) => {
   page.setDefaultTimeout(10_000);
   await page.addInitScript(token => {
     localStorage.setItem('sessionToken', token);
+    sessionStorage.setItem('setupWizardReloaded', 'true');
   }, fixture.token);
 
   await page.goto('/forecast');
@@ -147,4 +149,99 @@ test('upload through independent zone finalization', async ({ page }) => {
     );
     return result.rows[0].count;
   }).toBe(1);
+});
+
+test('discovers setup structure from one CSV while preserving manual configuration', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.addInitScript(token => {
+    localStorage.setItem('sessionToken', token);
+    sessionStorage.setItem('setupWizardReloaded', 'true');
+  }, fixture.token);
+
+  await page.goto('/setup?step=1');
+  await expect(page.getByRole('heading', { name: 'Forecasting Scope' })).toBeVisible({
+    timeout: 30_000,
+  });
+  const divisionDiscovery = page.getByText('Discover divisions from your CSV').locator('..').locator('..');
+  await divisionDiscovery.locator('input[type="file"]').setInputFiles(setupDiscoveryPath);
+  await expect(page.getByText('Snacks', { exact: true })).toBeVisible();
+  await expect(page.getByText('Beverages', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('heading', { name: 'Sales zones', level: 3 })).toBeVisible();
+  await expect(page.getByText('Spain', { exact: true })).toBeVisible();
+  await expect(page.getByText('Portugal', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('heading', {
+    name: 'Division and sales-zone assignments',
+    level: 3,
+  })).toBeVisible();
+  const spainAssignment = page.locator('div.rounded-lg.border.p-4').filter({
+    has: page.getByText('Spain', { exact: true }),
+  });
+  await expect(spainAssignment.getByRole('checkbox', { name: 'Beverages' })).toBeChecked();
+  await expect(spainAssignment.getByRole('checkbox', { name: 'Snacks' })).toBeChecked();
+
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('heading', {
+    name: 'Product and data configuration',
+    level: 3,
+  })).toBeVisible();
+  await page.getByRole('checkbox', { name: 'Color' }).check();
+  await expect(page.getByLabel('Aggregatable field 2 name')).toHaveValue('Color');
+
+  await expect.poll(async () => {
+    const persisted = await pgPool.query(
+      `SELECT
+         EXISTS (
+           SELECT 1 FROM divisions
+           WHERE company_id = $1 AND name = 'Beverages' AND is_active = TRUE
+         ) AS preserved_manual_division,
+         EXISTS (
+           SELECT 1 FROM divisions
+           WHERE company_id = $1 AND name = 'Snacks' AND is_active = TRUE
+         ) AS discovered_division,
+         EXISTS (
+           SELECT 1
+           FROM division_sales_zones assignment
+           JOIN divisions division ON division.id = assignment.division_id
+           JOIN sales_zones zone ON zone.id = assignment.sales_zone_id
+           WHERE assignment.company_id = $1
+             AND assignment.is_active = TRUE
+             AND division.name = 'Snacks'
+             AND zone.name = 'Spain'
+         ) AS inferred_assignment,
+         EXISTS (
+           SELECT 1
+           FROM company_settings
+           WHERE company_id = $1
+             AND key = 'organization_structure'
+             AND value -> 'setupCsvMappings' ->> 'divisionColumn' = 'Division'
+         ) AS persisted_division_mapping,
+         EXISTS (
+           SELECT 1
+           FROM company_settings
+           WHERE company_id = $1
+             AND key = 'organization_structure'
+             AND value -> 'setupCsvMappings' ->> 'salesZoneColumn' = 'Sales Zone'
+         ) AS persisted_zone_mapping,
+         EXISTS (
+           SELECT 1
+           FROM company_settings
+           WHERE company_id = $1
+             AND key = 'organization_structure'
+             AND value -> 'aggregatableFields' @> '[{"name":"Color","datasetColumn":"Color"}]'::jsonb
+         ) AS persisted_color`,
+      [fixture.companyId]
+    );
+    return persisted.rows[0];
+  }, { timeout: 30_000 }).toEqual({
+    preserved_manual_division: true,
+    discovered_division: true,
+    inferred_assignment: true,
+    persisted_division_mapping: true,
+    persisted_zone_mapping: true,
+    persisted_color: true,
+  });
 });

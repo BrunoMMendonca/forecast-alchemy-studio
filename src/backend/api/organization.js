@@ -375,6 +375,7 @@ router.get('/organization-structure-config', authenticateToken, async (req, res)
       importLevel: 'company',
       csvUploadType: null,
       divisionCsvType: null,
+      setupCsvMappings: {},
       setupFlow: {
         skipDivisionStep: false,
         skipClusterStep: false,

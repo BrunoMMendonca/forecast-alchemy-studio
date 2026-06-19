@@ -186,6 +186,11 @@ interface SetupWizardState {
     importLevel: 'company' | 'division' | null;
     csvUploadType: 'perCompany' | 'perDivision' | null;
     divisionCsvType: 'withDivisionColumn' | 'withoutDivisionColumn' | null;
+    setupCsvMappings?: {
+      divisionColumn?: string;
+      salesZoneColumn?: string;
+      aggregatableColumns?: string[];
+    };
     uploadedCsvData: any[] | null;
     csvHeaders: string[] | null;
     csvMapping: {
@@ -513,6 +518,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     importLevel: 'company',
     csvUploadType: null,
     divisionCsvType: null,
+    setupCsvMappings: {},
     uploadedCsvData: null,
     csvHeaders: null,
     csvMapping: null,

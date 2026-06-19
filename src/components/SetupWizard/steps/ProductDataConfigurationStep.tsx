@@ -13,15 +13,25 @@ import {
   getOrganizationUploadConfig,
 } from '../../../config/datasetUploadStyle';
 import { ProductLifecycleStep } from './ProductLifecycleStep';
+import { Checkbox } from '../../ui/checkbox';
+import { SetupCsvDiscoveryPanel } from '../components/SetupCsvDiscoveryPanel';
+import {
+  mergeDiscoveredAggregatableFields,
+  type SetupDiscoveryCsv,
+} from '../setupCsvDiscovery';
 
 interface ProductDataConfigurationStepProps {
   orgStructure: any;
   setOrgStructure: (updates: any) => void;
+  discoveryCsv: SetupDiscoveryCsv | null;
+  onDiscoveryCsvChange: (csv: SetupDiscoveryCsv) => void;
 }
 
 export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStepProps> = ({
   orgStructure,
   setOrgStructure,
+  discoveryCsv,
+  onDiscoveryCsvChange,
 }) => {
   const aggregatableFields = Array.isArray(orgStructure.aggregatableFields)
     ? orgStructure.aggregatableFields
@@ -57,6 +67,24 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
       },
     ]);
   };
+  const selectedDiscoveryColumns = orgStructure.setupCsvMappings?.aggregatableColumns || [];
+  const toggleDiscoveryColumn = (column: string, checked: boolean) => {
+    const nextColumns = checked
+      ? [...new Set([...selectedDiscoveryColumns, column])]
+      : selectedDiscoveryColumns.filter((selected: string) => selected !== column);
+    const normalized = mergeDiscoveredAggregatableFields(nextColumns, aggregatableFields);
+    const brand = normalized.find(
+      (field: any) => field.name.trim().toLowerCase() === 'brand'
+    );
+    setOrgStructure({
+      aggregatableFields: normalized,
+      brandField: brand?.datasetColumn || '',
+      setupCsvMappings: {
+        ...(orgStructure.setupCsvMappings || {}),
+        aggregatableColumns: nextColumns,
+      },
+    });
+  };
   const reservedFieldNames = new Set([
     'material code',
     'description',
@@ -88,6 +116,24 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
         </p>
       </CardHeader>
       <CardContent className="space-y-6">
+        <SetupCsvDiscoveryPanel
+          csv={discoveryCsv}
+          onCsvChange={onDiscoveryCsvChange}
+          title="Discover product attributes from your CSV"
+          description="Select columns such as Brand, Subbrand, Category, or Color. They become aggregatable fields immediately and remain editable below."
+        >
+          <div className="grid gap-2 sm:grid-cols-2">
+            {discoveryCsv?.headers.map(header => (
+              <Label key={header} className="flex items-center gap-2 rounded border bg-white p-3">
+                <Checkbox
+                  checked={selectedDiscoveryColumns.includes(header)}
+                  onCheckedChange={value => toggleDiscoveryColumn(header, value === true)}
+                />
+                {header}
+              </Label>
+            ))}
+          </div>
+        </SetupCsvDiscoveryPanel>
         <div className="space-y-3">
           <Label className="text-base font-medium">Division upload style</Label>
           <label className="flex items-start gap-3 rounded-lg border p-4">

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
@@ -10,6 +10,14 @@ import { EntityDeleteDialog } from '../../EntityManagement/EntityDeleteDialog';
 import { InactiveEntitiesPanel } from '../../EntityManagement/InactiveEntitiesPanel';
 import { useSetupWizardStore } from '../../../store/setupWizardStoreRefactored';
 import { toast } from 'sonner';
+import { SetupCsvDiscoveryPanel } from '../components/SetupCsvDiscoveryPanel';
+import {
+  distinctColumnValues,
+  mergeDiscoveredDivisions,
+  suggestColumn,
+  type SetupDiscoveryCsv,
+} from '../setupCsvDiscovery';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select';
 
 interface DivisionsStepProps {
   orgStructure: any;
@@ -25,6 +33,8 @@ interface DivisionsStepProps {
   safeSetNewDivision: (updates: any) => void;
   handleUpdatePendingDivision: () => void;
   onBack?: () => void;
+  discoveryCsv: SetupDiscoveryCsv | null;
+  onDiscoveryCsvChange: (csv: SetupDiscoveryCsv) => void;
 }
 
 export const DivisionsStep: React.FC<DivisionsStepProps> = ({
@@ -40,7 +50,9 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
   safeCreateDivision,
   safeSetNewDivision,
   handleUpdatePendingDivision,
-  onBack
+  onBack,
+  discoveryCsv,
+  onDiscoveryCsvChange,
 }) => {
   // Delete functionality state
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -58,6 +70,29 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
 
   // Use pending divisions as single source of truth
   const divisions = storeOrgStructure?.pendingDivisions || [];
+  const selectedDivisionColumn = orgStructure.setupCsvMappings?.divisionColumn || '';
+  const importDivisionColumn = useCallback((column: string) => {
+    if (!discoveryCsv || !column) return;
+    const values = distinctColumnValues(discoveryCsv, column);
+    const merged = mergeDiscoveredDivisions(discoveryCsv, column, divisions);
+    setOrgStructure({
+      pendingDivisions: merged,
+      hasMultipleDivisions: merged.length > 1,
+      setupCsvMappings: {
+        ...(orgStructure.setupCsvMappings || {}),
+        divisionColumn: column,
+      },
+    });
+    toast.success(`${values.length} division${values.length === 1 ? '' : 's'} discovered`);
+  }, [discoveryCsv, divisions, orgStructure.setupCsvMappings, setOrgStructure]);
+
+  useEffect(() => {
+    if (!discoveryCsv || selectedDivisionColumn) return;
+    const suggestion = suggestColumn(discoveryCsv.headers, [
+      'division', 'business division', 'portfolio', 'business unit',
+    ]);
+    if (suggestion) importDivisionColumn(suggestion);
+  }, [discoveryCsv, importDivisionColumn, selectedDivisionColumn]);
   
   console.log('🔍 DivisionsStep - Current divisions state:', {
     totalDivisions: divisions.length,
@@ -206,6 +241,26 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
           </div>
         </CardHeader>
         <CardContent className="space-y-6">
+          <SetupCsvDiscoveryPanel
+            csv={discoveryCsv}
+            onCsvChange={onDiscoveryCsvChange}
+            title="Discover divisions from your CSV"
+            description="If your file contains a Division, Portfolio, or Business Unit column, select it and we will populate the unique values immediately. You can still add, edit, or remove divisions manually."
+          >
+            <div className="space-y-2">
+              <Label htmlFor="division-discovery-column">Division column</Label>
+              <Select value={selectedDivisionColumn} onValueChange={importDivisionColumn}>
+                <SelectTrigger id="division-discovery-column">
+                  <SelectValue placeholder="Choose the column containing divisions" />
+                </SelectTrigger>
+                <SelectContent>
+                  {discoveryCsv?.headers.map(header => (
+                    <SelectItem key={header} value={header}>{header}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </SetupCsvDiscoveryPanel>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-4">
               {editingDivision !== null ? (

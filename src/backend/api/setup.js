@@ -624,6 +624,7 @@ router.post('/finalize', authenticateToken, async (req, res) => {
       importLevel: orgStructure.importLevel || 'company',
       csvUploadType: orgStructure.csvUploadType || null,
       divisionCsvType: orgStructure.divisionCsvType || null,
+      setupCsvMappings: orgStructure.setupCsvMappings || {},
       setupFlow: orgStructure.setupFlow || {},
     };
     await client.query(

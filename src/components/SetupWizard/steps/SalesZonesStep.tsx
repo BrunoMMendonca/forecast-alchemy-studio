@@ -1,15 +1,26 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Globe2, Plus, Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card';
 import { Input } from '../../ui/input';
 import { Label } from '../../ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select';
+import { SetupCsvDiscoveryPanel } from '../components/SetupCsvDiscoveryPanel';
+import {
+  distinctColumnValues,
+  mergeDiscoveredSalesZones,
+  suggestColumn,
+  type SetupDiscoveryCsv,
+} from '../setupCsvDiscovery';
+import { toast } from 'sonner';
 
 interface SalesZonesStepProps {
   salesZones: any[];
   divisions: any[];
   orgStructure: any;
   setOrgStructure: (updates: any) => void;
+  discoveryCsv: SetupDiscoveryCsv | null;
+  onDiscoveryCsvChange: (csv: SetupDiscoveryCsv) => void;
 }
 
 export const SalesZonesStep: React.FC<SalesZonesStepProps> = ({
@@ -17,10 +28,52 @@ export const SalesZonesStep: React.FC<SalesZonesStepProps> = ({
   divisions,
   orgStructure,
   setOrgStructure,
+  discoveryCsv,
+  onDiscoveryCsvChange,
 }) => {
   const [name, setName] = useState('');
   const [countryCode, setCountryCode] = useState('');
   const [region, setRegion] = useState('');
+  const selectedZoneColumn = orgStructure.setupCsvMappings?.salesZoneColumn || '';
+  const importZoneColumn = useCallback((column: string) => {
+    if (!discoveryCsv || !column) return;
+    const divisionColumn = orgStructure.setupCsvMappings?.divisionColumn || '';
+    const values = distinctColumnValues(discoveryCsv, column);
+    const merged = mergeDiscoveredSalesZones({
+      csv: discoveryCsv,
+      column,
+      divisionColumn,
+      divisions,
+      current: salesZones,
+    });
+    setOrgStructure({
+      pendingClusters: merged,
+      hasMultipleSalesZones: merged.length > 1,
+      hasMultipleClusters: merged.length > 1,
+      setupCsvMappings: {
+        ...(orgStructure.setupCsvMappings || {}),
+        salesZoneColumn: column,
+      },
+    });
+    toast.success(
+      `${values.length} sales zone${values.length === 1 ? '' : 's'} discovered`
+      + (divisionColumn ? ' with division assignments' : '')
+    );
+  }, [
+    discoveryCsv,
+    divisions,
+    orgStructure.setupCsvMappings,
+    salesZones,
+    setOrgStructure,
+  ]);
+
+  useEffect(() => {
+    if (!discoveryCsv || selectedZoneColumn) return;
+    const suggestion = suggestColumn(discoveryCsv.headers, [
+      'sales zone', 'sales-zone', 'market', 'country', 'region',
+    ]);
+    if (suggestion) importZoneColumn(suggestion);
+  }, [discoveryCsv, importZoneColumn, selectedZoneColumn]);
 
   const addZone = () => {
     const trimmedName = name.trim();
@@ -65,6 +118,26 @@ export const SalesZonesStep: React.FC<SalesZonesStepProps> = ({
           </p>
         </CardHeader>
         <CardContent className="space-y-6">
+          <SetupCsvDiscoveryPanel
+            csv={discoveryCsv}
+            onCsvChange={onDiscoveryCsvChange}
+            title="Discover sales zones from your CSV"
+            description="Select the column containing markets or sales zones. Unique values are added immediately. If a Division column was selected earlier, assignments are inferred from the rows."
+          >
+            <div className="space-y-2">
+              <Label htmlFor="sales-zone-discovery-column">Sales zone column</Label>
+              <Select value={selectedZoneColumn} onValueChange={importZoneColumn}>
+                <SelectTrigger id="sales-zone-discovery-column">
+                  <SelectValue placeholder="Choose the column containing sales zones" />
+                </SelectTrigger>
+                <SelectContent>
+                  {discoveryCsv?.headers.map(header => (
+                    <SelectItem key={header} value={header}>{header}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </SetupCsvDiscoveryPanel>
           <div className="grid gap-3 md:grid-cols-[1fr_120px_1fr_auto]">
             <div className="space-y-2">
               <Label>Sales zone name</Label>

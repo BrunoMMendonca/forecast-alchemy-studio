@@ -24,6 +24,7 @@ countries.registerLocale(enLocale);
 // Import the store and CSV import wizard
 import { useSetupWizardStore } from '../../store/setupWizardStoreRefactored';
 import { CsvImportWizard } from '../CsvImportWizard';
+import type { SetupDiscoveryCsv } from './setupCsvDiscovery';
 
 // Import state machine for navigation logic
 import { setupWizardStateMachine, SetupWizardState } from '../../state/SetupWizardStateMachine';
@@ -63,6 +64,7 @@ const SetupWizard: React.FC = () => {
   const [currencyOpen, setCurrencyOpen] = useState(false);
   const [showStepNavigation, setShowStepNavigation] = useState(false);
   const [showImportedCsvList, setShowImportedCsvList] = useState(false);
+  const [discoveryCsv, setDiscoveryCsv] = useState<SetupDiscoveryCsv | null>(null);
   const [unrestrictedAdmin, setUnrestrictedAdmin] = useState(false);
   const [setupUser, setSetupUser] = useState<any>(null);
   const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -263,6 +265,26 @@ const SetupWizard: React.FC = () => {
   const safeResetForms = resetForms || (() => {});
   const safeResetEditStates = resetEditStates || (() => {});
   const safeSetOrgStructure = setOrgStructure || (() => {});
+  const handleDiscoveryCsvChange = useCallback((csv: SetupDiscoveryCsv) => {
+    setDiscoveryCsv(csv);
+    safeSetOrgStructure({
+      setupCsvMappings: {},
+      pendingDivisions: (orgStructure.pendingDivisions || []).filter(
+        (division: any) => division.discoverySource !== 'setup-csv-division'
+      ),
+      pendingClusters: (orgStructure.pendingClusters || []).filter(
+        (zone: any) => zone.discoverySource !== 'setup-csv-sales-zone'
+      ),
+      aggregatableFields: (orgStructure.aggregatableFields || []).filter(
+        (field: any) => field.discoverySource !== 'setup-csv-aggregatable'
+      ),
+    });
+  }, [
+    orgStructure.aggregatableFields,
+    orgStructure.pendingClusters,
+    orgStructure.pendingDivisions,
+    safeSetOrgStructure,
+  ]);
   const safeUploadCsvFile = uploadCsvFile || (() => {});
   const safeMapCsvColumns = mapCsvColumns || (() => {});
   const safeCreateDivisionsFromCsv = createDivisionsFromCsv || (() => {});
@@ -394,10 +416,10 @@ const SetupWizard: React.FC = () => {
   const getSteps = () => {
     return [
       { title: 'Company Details', description: 'Configure your company information' },
-      { title: 'Manage Divisions', description: 'Use the default portfolio or add optional organizational divisions' },
-      { title: 'Sales Zones', description: 'Create shared markets such as Portugal, Spain, or France' },
+      { title: 'Manage Divisions', description: 'Discover divisions from a CSV or configure them manually' },
+      { title: 'Sales Zones', description: 'Discover shared markets from a CSV or configure them manually' },
       { title: 'Division-Zone Assignments', description: 'Assign sales zones to one or more divisions' },
-      { title: 'Product & Data Configuration', description: 'Configure division and sales-zone imports, product fields, and lifecycle tracking' },
+      { title: 'Product & Data Configuration', description: 'Discover product attributes and configure upload conventions and lifecycle tracking' },
       { title: 'Planning Cadence', description: 'Set company defaults and optional division overrides' },
       { title: 'Setup Complete', description: 'Review and finish organization setup' }
     ];
@@ -934,6 +956,8 @@ const SetupWizard: React.FC = () => {
           <ProductDataConfigurationStep
             orgStructure={orgStructure}
             setOrgStructure={safeSetOrgStructure}
+            discoveryCsv={discoveryCsv}
+            onDiscoveryCsvChange={handleDiscoveryCsvChange}
           />
         );
 
@@ -952,6 +976,8 @@ const SetupWizard: React.FC = () => {
             safeCreateDivision={safeCreateDivision}
             safeSetNewDivision={safeSetNewDivision}
             handleUpdatePendingDivision={handleUpdatePendingDivision}
+            discoveryCsv={discoveryCsv}
+            onDiscoveryCsvChange={handleDiscoveryCsvChange}
           />
         );
 
@@ -962,6 +988,8 @@ const SetupWizard: React.FC = () => {
             divisions={pendingDivisions}
             orgStructure={orgStructure}
             setOrgStructure={safeSetOrgStructure}
+            discoveryCsv={discoveryCsv}
+            onDiscoveryCsvChange={handleDiscoveryCsvChange}
           />
         );
 
