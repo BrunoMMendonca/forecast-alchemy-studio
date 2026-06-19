@@ -26,6 +26,7 @@
     "test:multi-division-import": "node --import=dotenv/config scripts/test-multi-division-import.js",
     "test:production-ledger": "node scripts/check-production-ledger.js",
     "test:production-ledger-release": "node scripts/check-production-ledger.js --release",
+    "test:dependency-audit": "npm audit --omit=dev --audit-level=high",
     "test:override-dialog": "node scripts/test-override-dialog.js",
     "test:legacy-retirement": "node --import=dotenv/config scripts/test-legacy-retirement.js",
     "test:e2e": "playwright test",

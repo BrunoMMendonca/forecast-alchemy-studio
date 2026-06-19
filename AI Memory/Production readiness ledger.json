@@ -20,7 +20,8 @@
         "npm run test:optimization-release",
         "npm run test:production-ledger",
         "npm run test:multi-division-import",
-        "npm run test:product-lifecycle-integration"
+        "npm run test:product-lifecycle-integration",
+        "npm run test:dependency-audit"
       ],
       "commits": ["801335a"]
     },
