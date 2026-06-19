@@ -188,8 +188,16 @@ test('discovers setup structure from one CSV while preserving manual configurati
     name: 'Product and data configuration',
     level: 3,
   })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: '2025-01-01' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Unhide dates' })).toBeVisible();
+  await page.getByRole('button', { name: 'Unhide dates' }).click();
+  await expect(page.getByRole('checkbox', { name: '2025-01-01' })).toBeVisible();
+  await page.getByRole('button', { name: 'Hide dates' }).click();
   await page.getByRole('checkbox', { name: 'Color' }).check();
   await expect(page.getByLabel('Aggregatable field 2 name')).toHaveValue('Color');
+  await page.getByRole('switch', { name: 'Product lifecycle tracking' }).click();
+  await expect(page.getByRole('combobox', { name: 'Expected lifecycle CSV column' }))
+    .toHaveText(/Status/);
 
   await expect.poll(async () => {
     const persisted = await pgPool.query(
@@ -232,7 +240,15 @@ test('discovers setup structure from one CSV while preserving manual configurati
            WHERE company_id = $1
              AND key = 'organization_structure'
              AND value -> 'aggregatableFields' @> '[{"name":"Color","datasetColumn":"Color"}]'::jsonb
-         ) AS persisted_color`,
+         ) AS persisted_color,
+         EXISTS (
+           SELECT 1
+           FROM company_settings
+           WHERE company_id = $1
+             AND key = 'organization_structure'
+             AND value -> 'setupCsvMappings' ->> 'lifecycleColumn' = 'Status'
+             AND value -> 'lifecycleField' ->> 'datasetColumn' = 'Status'
+         ) AS persisted_lifecycle`,
       [fixture.companyId]
     );
     return persisted.rows[0];
@@ -243,5 +259,6 @@ test('discovers setup structure from one CSV while preserving manual configurati
     persisted_division_mapping: true,
     persisted_zone_mapping: true,
     persisted_color: true,
+    persisted_lifecycle: true,
   });
 });

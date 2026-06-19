@@ -190,6 +190,7 @@ interface SetupWizardState {
       divisionColumn?: string;
       salesZoneColumn?: string;
       aggregatableColumns?: string[];
+      lifecycleColumn?: string;
     };
     uploadedCsvData: any[] | null;
     csvHeaders: string[] | null;

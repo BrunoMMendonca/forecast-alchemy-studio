@@ -13,11 +13,13 @@ import { toast } from 'sonner';
 import { SetupCsvDiscoveryPanel } from '../components/SetupCsvDiscoveryPanel';
 import {
   distinctColumnValues,
+  getDiscoveryHeaderVisibility,
   mergeDiscoveredDivisions,
   suggestColumn,
   type SetupDiscoveryCsv,
 } from '../setupCsvDiscovery';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select';
+import { DateColumnVisibilityToggle } from '../components/DateColumnVisibilityToggle';
 
 interface DivisionsStepProps {
   orgStructure: any;
@@ -58,6 +60,7 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [showInactivePanel, setShowInactivePanel] = useState(false);
   const [divisionToDelete, setDivisionToDelete] = useState<any>(null);
+  const [showDateColumns, setShowDateColumns] = useState(false);
   const { 
     deletePendingDivision, 
     restorePendingDivision,
@@ -71,6 +74,10 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
   // Use pending divisions as single source of truth
   const divisions = storeOrgStructure?.pendingDivisions || [];
   const selectedDivisionColumn = orgStructure.setupCsvMappings?.divisionColumn || '';
+  const divisionHeaderVisibility = getDiscoveryHeaderVisibility(
+    discoveryCsv?.headers || [],
+    showDateColumns
+  );
   const importDivisionColumn = useCallback((column: string) => {
     if (!discoveryCsv || !column) return;
     const values = distinctColumnValues(discoveryCsv, column);
@@ -254,11 +261,16 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                   <SelectValue placeholder="Choose the column containing divisions" />
                 </SelectTrigger>
                 <SelectContent>
-                  {discoveryCsv?.headers.map(header => (
+                  {divisionHeaderVisibility.visibleHeaders.map(header => (
                     <SelectItem key={header} value={header}>{header}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <DateColumnVisibilityToggle
+                dateColumnCount={divisionHeaderVisibility.dateHeaders.length}
+                showDateColumns={showDateColumns}
+                onShowDateColumnsChange={setShowDateColumns}
+              />
             </div>
           </SetupCsvDiscoveryPanel>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

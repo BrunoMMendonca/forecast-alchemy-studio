@@ -1,4 +1,4 @@
-Division,Sales Zone,Material Code,Description,Brand,Color,2025-01-01
-Beverages,Portugal,DISC-BEV-001,Sparkling Water,Aurora,Blue,100
-Beverages,Spain,DISC-BEV-002,Still Water,Aurora,Clear,120
-Snacks,Spain,DISC-SNK-001,Granola Bar,Northstar,Red,80
+Division,Sales Zone,Material Code,Description,Brand,Color,Status,2025-01-01
+Beverages,Portugal,DISC-BEV-001,Sparkling Water,Aurora,Blue,Stable,100
+Beverages,Spain,DISC-BEV-002,Still Water,Aurora,Clear,Launch,120
+Snacks,Spain,DISC-SNK-001,Granola Bar,Northstar,Red,Stable,80

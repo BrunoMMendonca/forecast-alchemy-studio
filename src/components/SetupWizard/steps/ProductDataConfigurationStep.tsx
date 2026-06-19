@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Database, Package, Plus, Sigma, Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card';
@@ -17,8 +17,12 @@ import { Checkbox } from '../../ui/checkbox';
 import { SetupCsvDiscoveryPanel } from '../components/SetupCsvDiscoveryPanel';
 import {
   mergeDiscoveredAggregatableFields,
+  getDiscoveryHeaderVisibility,
+  suggestColumn,
   type SetupDiscoveryCsv,
 } from '../setupCsvDiscovery';
+import { DateColumnVisibilityToggle } from '../components/DateColumnVisibilityToggle';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select';
 
 interface ProductDataConfigurationStepProps {
   orgStructure: any;
@@ -33,6 +37,7 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
   discoveryCsv,
   onDiscoveryCsvChange,
 }) => {
+  const [showDateColumns, setShowDateColumns] = useState(false);
   const aggregatableFields = Array.isArray(orgStructure.aggregatableFields)
     ? orgStructure.aggregatableFields
     : [{
@@ -68,6 +73,10 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
     ]);
   };
   const selectedDiscoveryColumns = orgStructure.setupCsvMappings?.aggregatableColumns || [];
+  const productHeaderVisibility = getDiscoveryHeaderVisibility(
+    discoveryCsv?.headers || [],
+    showDateColumns
+  );
   const toggleDiscoveryColumn = (column: string, checked: boolean) => {
     const nextColumns = checked
       ? [...new Set([...selectedDiscoveryColumns, column])]
@@ -103,6 +112,30 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
     salesZoneStyle: 'combined' | 'separate'
   ) => setOrgStructure(getOrganizationUploadConfig({ divisionStyle, salesZoneStyle }));
 
+  useEffect(() => {
+    if (!discoveryCsv || !orgStructure.enableLifecycleTracking) return;
+    const current = orgStructure.lifecycleField?.datasetColumn || '';
+    if (discoveryCsv.headers.includes(current)) return;
+    const suggestion = suggestColumn(discoveryCsv.headers, [
+      'lifecycle phase', 'lifecycle', 'product lifecycle', 'status', 'phase',
+    ]);
+    if (suggestion) {
+      setOrgStructure({
+        lifecycleField: { datasetColumn: suggestion },
+        setupCsvMappings: {
+          ...(orgStructure.setupCsvMappings || {}),
+          lifecycleColumn: suggestion,
+        },
+      });
+    }
+  }, [
+    discoveryCsv,
+    orgStructure.enableLifecycleTracking,
+    orgStructure.lifecycleField?.datasetColumn,
+    orgStructure.setupCsvMappings,
+    setOrgStructure,
+  ]);
+
   return (
   <div className="mx-auto max-w-4xl">
     <Card className="border-0 shadow-lg">
@@ -123,7 +156,7 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
           description="Select columns such as Brand, Subbrand, Category, or Color. They become aggregatable fields immediately and remain editable below."
         >
           <div className="grid gap-2 sm:grid-cols-2">
-            {discoveryCsv?.headers.map(header => (
+            {productHeaderVisibility.visibleHeaders.map(header => (
               <Label key={header} className="flex items-center gap-2 rounded border bg-white p-3">
                 <Checkbox
                   checked={selectedDiscoveryColumns.includes(header)}
@@ -133,6 +166,11 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
               </Label>
             ))}
           </div>
+          <DateColumnVisibilityToggle
+            dateColumnCount={productHeaderVisibility.dateHeaders.length}
+            showDateColumns={showDateColumns}
+            onShowDateColumnsChange={setShowDateColumns}
+          />
         </SetupCsvDiscoveryPanel>
         <div className="space-y-3">
           <Label className="text-base font-medium">Division upload style</Label>
@@ -295,11 +333,12 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
           <div className="flex items-start gap-3">
             <Package className="mt-0.5 h-5 w-5 text-blue-600" />
             <div>
-              <Label>Product lifecycle tracking</Label>
+              <Label htmlFor="product-lifecycle-tracking">Product lifecycle tracking</Label>
               <p className="text-xs text-gray-500">Track launch, stable, and end-of-life product states.</p>
             </div>
           </div>
           <Switch
+            id="product-lifecycle-tracking"
             checked={Boolean(orgStructure.enableLifecycleTracking)}
             onCheckedChange={checked => setOrgStructure({ enableLifecycleTracking: checked })}
           />
@@ -308,14 +347,57 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
           <div className="space-y-4 rounded-lg border border-blue-100 bg-blue-50/40 p-4">
             <div className="space-y-2">
               <Label htmlFor="lifecycle-column">Expected lifecycle CSV column</Label>
-              <Input
-                id="lifecycle-column"
-                value={orgStructure.lifecycleField?.datasetColumn || 'Lifecycle Phase'}
-                onChange={event => setOrgStructure({
-                  lifecycleField: { datasetColumn: event.target.value },
-                })}
-                placeholder="Lifecycle Phase"
-              />
+              {discoveryCsv ? (
+                <>
+                  <Select
+                    value={discoveryCsv.headers.includes(
+                      orgStructure.lifecycleField?.datasetColumn || ''
+                    ) ? orgStructure.lifecycleField.datasetColumn : undefined}
+                    onValueChange={column => setOrgStructure({
+                      lifecycleField: { datasetColumn: column },
+                      setupCsvMappings: {
+                        ...(orgStructure.setupCsvMappings || {}),
+                        lifecycleColumn: column,
+                      },
+                    })}
+                  >
+                    <SelectTrigger id="lifecycle-column">
+                      <SelectValue placeholder="Choose the lifecycle column" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {productHeaderVisibility.visibleHeaders.map(header => (
+                        <SelectItem key={header} value={header}>{header}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <div className="space-y-1">
+                    <Label htmlFor="lifecycle-column-manual" className="text-xs">
+                      Or enter a column name manually
+                    </Label>
+                    <Input
+                      id="lifecycle-column-manual"
+                      value={orgStructure.lifecycleField?.datasetColumn || ''}
+                      onChange={event => setOrgStructure({
+                        lifecycleField: { datasetColumn: event.target.value },
+                        setupCsvMappings: {
+                          ...(orgStructure.setupCsvMappings || {}),
+                          lifecycleColumn: event.target.value,
+                        },
+                      })}
+                      placeholder="Lifecycle Phase"
+                    />
+                  </div>
+                </>
+              ) : (
+                <Input
+                  id="lifecycle-column"
+                  value={orgStructure.lifecycleField?.datasetColumn || 'Lifecycle Phase'}
+                  onChange={event => setOrgStructure({
+                    lifecycleField: { datasetColumn: event.target.value },
+                  })}
+                  placeholder="Lifecycle Phase"
+                />
+              )}
               <p className="text-xs text-gray-500">
                 This column is mapped as a specialized ∑ product attribute with canonical lifecycle states.
               </p>

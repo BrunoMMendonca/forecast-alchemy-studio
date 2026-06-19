@@ -56,6 +56,66 @@ export const suggestColumn = (headers: string[], aliases: string[]) => {
   }) || '';
 };
 
+const monthNames = new Set([
+  'jan', 'january', 'feb', 'february', 'mar', 'march', 'apr', 'april',
+  'may', 'jun', 'june', 'jul', 'july', 'aug', 'august', 'sep', 'sept',
+  'september', 'oct', 'october', 'nov', 'november', 'dec', 'december',
+]);
+
+const validCalendarDate = (year: number, month: number, day: number) => {
+  if (year < 1900 || year > 2200 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+};
+
+export const isLikelyDateHeader = (header: string) => {
+  const value = header.trim().replace(/\s+/g, ' ');
+  let match = value.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (match) return validCalendarDate(Number(match[1]), Number(match[2]), Number(match[3]));
+
+  match = value.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+  if (match) {
+    const first = Number(match[1]);
+    const second = Number(match[2]);
+    const year = Number(match[3]);
+    return validCalendarDate(year, second, first) || validCalendarDate(year, first, second);
+  }
+
+  match = value.match(/^(\d{4})[-/.](\d{1,2})$/);
+  if (match) return validCalendarDate(Number(match[1]), Number(match[2]), 1);
+
+  match = value.match(/^(\d{1,2})[-/.](\d{4})$/);
+  if (match) return validCalendarDate(Number(match[2]), Number(match[1]), 1);
+
+  if (/^\d{4}[- ]?W(?:0?[1-9]|[1-4]\d|5[0-3])$/i.test(value)) return true;
+
+  const words = value.toLowerCase().replace(/[,.-]/g, ' ').split(/\s+/);
+  const monthIndex = words.findIndex(word => monthNames.has(word));
+  const year = words.find(word => /^\d{4}$/.test(word));
+  if (monthIndex >= 0 && year && Number(year) >= 1900 && Number(year) <= 2200) {
+    const day = words.find(word => /^\d{1,2}$/.test(word));
+    return !day || Number(day) <= 31;
+  }
+  return false;
+};
+
+export const getDiscoveryHeaderVisibility = (
+  headers: string[],
+  showDateColumns: boolean
+) => {
+  const dateHeaders = headers.filter(isLikelyDateHeader);
+  return {
+    dateHeaders,
+    visibleHeaders: showDateColumns
+      ? headers
+      : headers.filter(header => !dateHeaders.includes(header)),
+  };
+};
+
 export const mergeDiscoveredDivisions = (
   csv: SetupDiscoveryCsv,
   column: string,

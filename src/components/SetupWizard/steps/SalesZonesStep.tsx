@@ -8,11 +8,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { SetupCsvDiscoveryPanel } from '../components/SetupCsvDiscoveryPanel';
 import {
   distinctColumnValues,
+  getDiscoveryHeaderVisibility,
   mergeDiscoveredSalesZones,
   suggestColumn,
   type SetupDiscoveryCsv,
 } from '../setupCsvDiscovery';
 import { toast } from 'sonner';
+import { DateColumnVisibilityToggle } from '../components/DateColumnVisibilityToggle';
 
 interface SalesZonesStepProps {
   salesZones: any[];
@@ -34,7 +36,12 @@ export const SalesZonesStep: React.FC<SalesZonesStepProps> = ({
   const [name, setName] = useState('');
   const [countryCode, setCountryCode] = useState('');
   const [region, setRegion] = useState('');
+  const [showDateColumns, setShowDateColumns] = useState(false);
   const selectedZoneColumn = orgStructure.setupCsvMappings?.salesZoneColumn || '';
+  const zoneHeaderVisibility = getDiscoveryHeaderVisibility(
+    discoveryCsv?.headers || [],
+    showDateColumns
+  );
   const importZoneColumn = useCallback((column: string) => {
     if (!discoveryCsv || !column) return;
     const divisionColumn = orgStructure.setupCsvMappings?.divisionColumn || '';
@@ -131,11 +138,16 @@ export const SalesZonesStep: React.FC<SalesZonesStepProps> = ({
                   <SelectValue placeholder="Choose the column containing sales zones" />
                 </SelectTrigger>
                 <SelectContent>
-                  {discoveryCsv?.headers.map(header => (
+                  {zoneHeaderVisibility.visibleHeaders.map(header => (
                     <SelectItem key={header} value={header}>{header}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              <DateColumnVisibilityToggle
+                dateColumnCount={zoneHeaderVisibility.dateHeaders.length}
+                showDateColumns={showDateColumns}
+                onShowDateColumnsChange={setShowDateColumns}
+              />
             </div>
           </SetupCsvDiscoveryPanel>
           <div className="grid gap-3 md:grid-cols-[1fr_120px_1fr_auto]">
