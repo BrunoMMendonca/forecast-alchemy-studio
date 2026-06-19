@@ -23,16 +23,28 @@ function debugQuery(query, params) {
   console.log('[DEBUG PARAMS]', params);
 }
 
-// Helper function to create a new dataset (updated for cluster-based)
-export async function createDataset(companyId, divisionId, clusterId, name, filePath, createdBy, metadata) {
+export async function createDataset(
+  companyId,
+  divisionId,
+  salesZoneId,
+  sourceId,
+  name,
+  filePath,
+  createdBy,
+  metadata
+) {
   const query = `
-    INSERT INTO datasets (company_id, division_id, cluster_id, name, file_path, dataset_hash, created_by, metadata)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    INSERT INTO datasets (
+      company_id, division_id, sales_zone_id, source_id,
+      name, file_path, dataset_hash, created_by, metadata
+    )
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
     RETURNING id
   `;
   const datasetHash = metadata?.csvHash || null;
   const result = await pgPool.query(query, [
-    companyId, divisionId, clusterId, name, filePath, datasetHash, createdBy, metadata
+    companyId, divisionId, salesZoneId, sourceId, name, filePath,
+    datasetHash, createdBy, metadata
   ]);
   return result.rows[0].id;
 }
@@ -99,14 +111,14 @@ export async function getTimeSeriesData(datasetId, skuCode = null) {
 export async function getDatasetMetadata(datasetId) {
   const query = `
     SELECT d.id, d.name, d.file_path, d.metadata, d.uploaded_at, d.status, d.source_type,
-           d.company_id, d.division_id, d.cluster_id,
+           d.company_id, d.division_id, d.sales_zone_id, d.source_id, d.version_number,
            c.name as company_name,
            div.name as division_name,
-           cl.name as cluster_name
+           sz.name as sales_zone_name
     FROM datasets d
     JOIN companies c ON d.company_id = c.id
     LEFT JOIN divisions div ON d.division_id = div.id
-    LEFT JOIN clusters cl ON d.cluster_id = cl.id
+    LEFT JOIN sales_zones sz ON d.sales_zone_id = sz.id
     WHERE d.id = $1
   `;
   const result = await pgPool.query(query, [datasetId]);
@@ -114,17 +126,17 @@ export async function getDatasetMetadata(datasetId) {
 }
 
 // Helper function to get all datasets for a company (updated for hierarchy)
-export async function getDatasets(companyId, divisionId = null, clusterId = null) {
+export async function getDatasets(companyId, divisionId = null, salesZoneId = null) {
   let query = `
     SELECT d.id, d.name, d.file_path, d.dataset_hash, d.metadata, d.uploaded_at, d.status, d.source_type,
-           d.company_id, d.division_id, d.cluster_id,
+           d.company_id, d.division_id, d.sales_zone_id, d.source_id, d.version_number,
            c.name as company_name,
            div.name as division_name,
-           cl.name as cluster_name
+           sz.name as sales_zone_name
     FROM datasets d
     JOIN companies c ON d.company_id = c.id
     LEFT JOIN divisions div ON d.division_id = div.id
-    LEFT JOIN clusters cl ON d.cluster_id = cl.id
+    LEFT JOIN sales_zones sz ON d.sales_zone_id = sz.id
     WHERE d.company_id = $1
   `;
   let params = [companyId];
@@ -134,9 +146,9 @@ export async function getDatasets(companyId, divisionId = null, clusterId = null
     params.push(divisionId);
   }
   
-  if (clusterId) {
-    query += ` AND d.cluster_id = $${params.length + 1}`;
-    params.push(clusterId);
+  if (salesZoneId) {
+    query += ` AND d.sales_zone_id = $${params.length + 1}`;
+    params.push(salesZoneId);
   }
   
   query += ' ORDER BY d.uploaded_at DESC';
@@ -146,24 +158,24 @@ export async function getDatasets(companyId, divisionId = null, clusterId = null
 }
 
 // Helper function to find existing dataset by hash (updated)
-export async function findDatasetByHash(companyId, datasetHash, clusterId = null) {
+export async function findDatasetByHash(companyId, datasetHash, salesZoneId = null) {
   let query = `
     SELECT d.id, d.name, d.file_path, d.dataset_hash, d.metadata, d.uploaded_at, d.status, d.source_type,
-           d.company_id, d.division_id, d.cluster_id,
+           d.company_id, d.division_id, d.sales_zone_id, d.source_id, d.version_number,
            c.name as company_name,
            div.name as division_name,
-           cl.name as cluster_name
+           sz.name as sales_zone_name
     FROM datasets d
     JOIN companies c ON d.company_id = c.id
     LEFT JOIN divisions div ON d.division_id = div.id
-    LEFT JOIN clusters cl ON d.cluster_id = cl.id
+    LEFT JOIN sales_zones sz ON d.sales_zone_id = sz.id
     WHERE d.company_id = $1 AND d.dataset_hash = $2
   `;
   let params = [companyId, datasetHash];
   
-  if (clusterId) {
-    query += ' AND d.cluster_id = $3';
-    params.push(clusterId);
+  if (salesZoneId) {
+    query += ' AND d.sales_zone_id = $3';
+    params.push(salesZoneId);
   }
   
   query += ' ORDER BY d.uploaded_at DESC LIMIT 1';
@@ -226,28 +238,6 @@ export async function getDivisions(companyId) {
   return result.rows;
 }
 
-// Helper function to get clusters for a division
-export async function getClusters(companyId, divisionId = null) {
-  let query = `
-    SELECT c.id, c.name, c.description, c.country_code, c.region, c.is_active, c.created_at,
-           c.division_id, d.name as division_name
-    FROM clusters c
-    JOIN divisions d ON c.division_id = d.id
-    WHERE c.company_id = $1 AND c.is_active = true
-  `;
-  let params = [companyId];
-  
-  if (divisionId) {
-    query += ' AND c.division_id = $2';
-    params.push(divisionId);
-  }
-  
-  query += ' ORDER BY d.name, c.name';
-  
-  const result = await pgPool.query(query, params);
-  return result.rows;
-}
-
 // Helper function to get S&OP cycles for a division
 export async function getSopCycles(companyId, divisionId = null) {
   let query = `
@@ -273,14 +263,14 @@ export async function getSopCycles(companyId, divisionId = null) {
 // Helper function to get user roles and permissions
 export async function getUserRoles(userId, companyId) {
   const query = `
-    SELECT ur.id, ur.role_type, ur.division_id, ur.cluster_id, ur.is_active,
+    SELECT ur.id, ur.role_type, ur.division_id, ur.sales_zone_id, ur.is_active,
            d.name as division_name,
-           c.name as cluster_name
+           sz.name as sales_zone_name
     FROM user_roles ur
     LEFT JOIN divisions d ON ur.division_id = d.id
-    LEFT JOIN clusters c ON ur.cluster_id = c.id
+    LEFT JOIN sales_zones sz ON ur.sales_zone_id = sz.id
     WHERE ur.user_id = $1 AND ur.company_id = $2 AND ur.is_active = true
-    ORDER BY ur.role_type, d.name, c.name
+    ORDER BY ur.role_type, d.name, sz.name
   `;
   const result = await pgPool.query(query, [userId, companyId]);
   return result.rows;

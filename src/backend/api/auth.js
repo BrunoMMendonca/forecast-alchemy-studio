@@ -164,7 +164,7 @@ router.get('/me', authenticateToken, async (req, res) => {
     let roles = [];
     if (companyId) {
       const rolesResult = await pgPool.query(
-        'SELECT role_type, division_id, cluster_id FROM user_roles WHERE user_id = $1 AND company_id = $2 AND is_active = true',
+        'SELECT role_type, division_id, sales_zone_id FROM user_roles WHERE user_id = $1 AND company_id = $2 AND is_active = true',
         [userId, companyId]
       );
       roles = rolesResult.rows;
@@ -370,8 +370,8 @@ router.get('/setup/status', authenticateToken, async (req, res) => {
       [companyId]
     );
 
-    const clustersResult = await pgPool.query(
-      'SELECT COUNT(*) as count FROM clusters WHERE company_id = $1',
+    const salesZonesResult = await pgPool.query(
+      'SELECT COUNT(*) as count FROM sales_zones WHERE company_id = $1 AND is_active = TRUE',
       [companyId]
     );
 
@@ -381,7 +381,7 @@ router.get('/setup/status', authenticateToken, async (req, res) => {
     );
 
     const divisionCount = parseInt(divisionsResult.rows[0].count);
-    const clusterCount = parseInt(clustersResult.rows[0].count);
+    const salesZoneCount = parseInt(salesZonesResult.rows[0].count);
     const datasetCount = parseInt(datasetsResult.rows[0].count);
 
     console.log(`[SETUP STATUS] Response for user ${userId}:`);
@@ -395,7 +395,7 @@ router.get('/setup/status', authenticateToken, async (req, res) => {
       hasDatasets: datasetCount > 0,
       step: setupCompleted ? 'complete' : 'setup_organization',
       divisionCount,
-      clusterCount,
+      salesZoneCount,
       datasetCount,
       unrestrictedAdmin: Boolean(req.user.is_super_admin),
       message: setupCompleted ? 'Setup complete' : 'Please complete organization setup'

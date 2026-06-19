@@ -438,24 +438,18 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
         salesZoneId,
         salesZoneName: zone.name
       };
-      const legacyCluster = await client.query(
-        `SELECT id FROM clusters
-         WHERE company_id = $1 AND division_id = $2 AND lower(name) = lower($3)
-         LIMIT 1`,
-        [companyId, divisionId, zone.name]
-      );
       const datasetName = `${division.name} · ${zone.name} · v${versionNumber}`;
       const datasetResult = await client.query(
         `INSERT INTO datasets (
-           company_id, division_id, cluster_id, sales_zone_id, source_id,
+           company_id, division_id, sales_zone_id, source_id,
            version_number, import_batch_id, name, file_path, dataset_hash,
            source_type, metadata, created_by
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'manual', $11, $12)
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'manual', $10, $11)
          RETURNING id`,
         [
-          companyId, divisionId, legacyCluster.rows[0]?.id || null,
-          salesZoneId, sourceId, versionNumber, importBatchId, datasetName,
-          `uploads/${auditFileName}`, csvHash, metadata, userId
+          companyId, divisionId, salesZoneId, sourceId, versionNumber,
+          importBatchId, datasetName, `uploads/${auditFileName}`, csvHash,
+          metadata, userId
         ]
       );
       const datasetId = datasetResult.rows[0].id;
@@ -589,21 +583,6 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
          RETURNING cycle_zone.sop_cycle_id, cycle_zone.id`,
         [sourceId, datasetId, companyId, divisionId, salesZoneId]
       );
-      for (const cycleZone of waitingCycleZones.rows) {
-        await client.query(
-          `INSERT INTO sop_cycle_datasets (
-             company_id, sop_cycle_id, dataset_id, role, snapshot_metadata, attached_by
-           ) VALUES ($1, $2, $3, 'primary', $4, $5)
-           ON CONFLICT (sop_cycle_id, dataset_id) DO NOTHING`,
-          [
-            companyId,
-            cycleZone.sop_cycle_id,
-            datasetId,
-            { cycleZoneId: cycleZone.id, datasetVersion: versionNumber, attachedAfterImport: true },
-            userId
-          ]
-        );
-      }
       if (lifecycleChangedSkus.size > 0) {
         const changedSkus = [...lifecycleChangedSkus];
         await client.query(

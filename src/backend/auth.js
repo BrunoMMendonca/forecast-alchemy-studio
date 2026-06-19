@@ -57,7 +57,7 @@ export const requireRole = (allowedRoles) => {
       const companyId = req.user.company_id;
 
       if (req.user.is_super_admin) {
-        req.userRoles = [{ role_type: 'super_admin', division_id: null, cluster_id: null }];
+        req.userRoles = [{ role_type: 'super_admin', division_id: null, sales_zone_id: null }];
         return next();
       }
 
@@ -67,7 +67,7 @@ export const requireRole = (allowedRoles) => {
 
       // Get user's roles for this company
       const result = await pgPool.query(
-        'SELECT role_type, division_id, cluster_id FROM user_roles WHERE user_id = $1 AND company_id = $2 AND is_active = true',
+        'SELECT role_type, division_id, sales_zone_id FROM user_roles WHERE user_id = $1 AND company_id = $2 AND is_active = true',
         [userId, companyId]
       );
 
@@ -98,9 +98,10 @@ export const requireRole = (allowedRoles) => {
 // Convenience middleware for specific roles
 export const requireCompanyAdmin = () => requireRole(['company_admin']);
 export const requireDivisionAdmin = () => requireRole(['company_admin', 'division_admin']);
-export const requireClusterAdmin = () => requireRole(['company_admin', 'division_admin', 'cluster_admin']);
-export const requireAnalyst = () => requireRole(['company_admin', 'division_admin', 'cluster_admin', 'analyst']);
-export const requireViewer = () => requireRole(['company_admin', 'division_admin', 'cluster_admin', 'analyst', 'viewer']);
+export const requireSalesZoneAdmin = () => requireRole(['company_admin', 'division_admin', 'sales_zone_admin']);
+export const requireClusterAdmin = requireSalesZoneAdmin;
+export const requireAnalyst = () => requireRole(['company_admin', 'division_admin', 'sales_zone_admin', 'analyst']);
+export const requireViewer = () => requireRole(['company_admin', 'division_admin', 'sales_zone_admin', 'analyst', 'viewer']);
 
 // Division-specific authorization
 export const requireDivisionAccess = (divisionId) => {
@@ -139,8 +140,7 @@ export const requireDivisionAccess = (divisionId) => {
   };
 };
 
-// Cluster-specific authorization
-export const requireClusterAccess = (clusterId) => {
+export const requireSalesZoneAccess = (salesZoneId) => {
   return async (req, res, next) => {
     try {
       const userId = req.user.id;
@@ -148,7 +148,7 @@ export const requireClusterAccess = (clusterId) => {
 
       if (req.user.is_super_admin) return next();
 
-      // Company admins have access to all clusters
+      // Company admins have access to all sales zones.
       const companyAdminCheck = await pgPool.query(
         'SELECT 1 FROM user_roles WHERE user_id = $1 AND company_id = $2 AND role_type = $3 AND is_active = true',
         [userId, companyId, 'company_admin']
@@ -158,36 +158,38 @@ export const requireClusterAccess = (clusterId) => {
         return next();
       }
 
-      // Division admins have access to clusters in their divisions
+      // Division admins have access to sales zones assigned to their divisions.
       const divisionAdminCheck = await pgPool.query(
         `SELECT 1 FROM user_roles ur
-         JOIN clusters c ON ur.division_id = c.division_id
+         JOIN division_sales_zones assignment ON ur.division_id = assignment.division_id
          WHERE ur.user_id = $1 AND ur.company_id = $2 AND ur.role_type = $3 
-         AND c.id = $4 AND ur.is_active = true`,
-        [userId, companyId, 'division_admin', clusterId]
+         AND assignment.sales_zone_id = $4 AND assignment.is_active = TRUE
+         AND ur.is_active = true`,
+        [userId, companyId, 'division_admin', salesZoneId]
       );
 
       if (divisionAdminCheck.rows.length > 0) {
         return next();
       }
 
-      // Check if user has direct access to the specific cluster
+      // Check if user has direct access to the specific sales zone.
       const result = await pgPool.query(
-        'SELECT 1 FROM user_roles WHERE user_id = $1 AND company_id = $2 AND cluster_id = $3 AND is_active = true',
-        [userId, companyId, clusterId]
+        'SELECT 1 FROM user_roles WHERE user_id = $1 AND company_id = $2 AND sales_zone_id = $3 AND is_active = true',
+        [userId, companyId, salesZoneId]
       );
 
       if (result.rows.length === 0) {
-        return res.status(403).json({ error: 'Access denied to this cluster' });
+        return res.status(403).json({ error: 'Access denied to this sales zone' });
       }
 
       next();
     } catch (error) {
-      console.error('Cluster access check error:', error);
-      return res.status(500).json({ error: 'Cluster access check failed' });
+      console.error('Sales-zone access check error:', error);
+      return res.status(500).json({ error: 'Sales-zone access check failed' });
     }
   };
 };
+export const requireClusterAccess = requireSalesZoneAccess;
 
 // Legacy middleware for backward compatibility
 export const requireAdmin = () => requireCompanyAdmin();
@@ -500,7 +502,7 @@ export const getUserCompany = async (userId) => {
 // Check if user can manage resource
 export const canUserManageResource = async (userId, companyId, resourceType) => {
   const result = await pgPool.query(
-    'SELECT can_manage_users, can_manage_divisions, can_manage_clusters, can_manage_sop_cycles FROM company_admins WHERE user_id = $1 AND company_id = $2',
+    'SELECT can_manage_users, can_manage_divisions, can_manage_sales_zones, can_manage_sop_cycles FROM company_admins WHERE user_id = $1 AND company_id = $2',
     [userId, companyId]
   );
 
@@ -515,8 +517,8 @@ export const canUserManageResource = async (userId, companyId, resourceType) => 
       return admin.can_manage_users;
     case 'divisions':
       return admin.can_manage_divisions;
-    case 'clusters':
-      return admin.can_manage_clusters;
+    case 'sales_zones':
+      return admin.can_manage_sales_zones;
     case 'sop_cycles':
       return admin.can_manage_sop_cycles;
     default:
@@ -594,9 +596,9 @@ export const acceptUserInvitation = async (invitationToken, newPassword) => {
     if (invitation.assigned_roles && Array.isArray(invitation.assigned_roles)) {
       for (const roleAssignment of invitation.assigned_roles) {
         await client.query(
-          `INSERT INTO user_roles (user_id, company_id, division_id, cluster_id, role_type, is_active, created_by)
+          `INSERT INTO user_roles (user_id, company_id, division_id, sales_zone_id, role_type, is_active, created_by)
            VALUES ($1, $2, $3, $4, $5, TRUE, $6)`,
-          [user.id, invitation.company_id, roleAssignment.division_id, roleAssignment.cluster_id,
+          [user.id, invitation.company_id, roleAssignment.division_id, roleAssignment.sales_zone_id,
            roleAssignment.role_type, invitation.created_by]
         );
       }

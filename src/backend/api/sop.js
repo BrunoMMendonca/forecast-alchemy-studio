@@ -19,9 +19,9 @@ router.get('/', authenticateToken, async (req, res) => {
       params.push(datasetId);
       filters += `
         AND EXISTS (
-          SELECT 1 FROM sop_cycle_datasets scd_filter
-          WHERE scd_filter.sop_cycle_id = sc.id
-            AND scd_filter.dataset_id = $${params.length}
+          SELECT 1 FROM forecast_cycle_zones zone_filter
+          WHERE zone_filter.sop_cycle_id = sc.id
+            AND zone_filter.dataset_version_id = $${params.length}
         )`;
     }
     if (divisionId) {
@@ -149,7 +149,9 @@ router.post('/', authenticateToken, async (req, res) => {
       inheritedSettings = source.rows[0].settings || {};
       inheritedDivisionId = source.rows[0].division_id;
       const sourceDatasets = await client.query(
-        'SELECT dataset_id FROM sop_cycle_datasets WHERE sop_cycle_id = $1',
+        `SELECT dataset_version_id AS dataset_id
+         FROM forecast_cycle_zones
+         WHERE sop_cycle_id = $1 AND dataset_version_id IS NOT NULL`,
         [sourceCycleId]
       );
       inheritedDatasetIds = sourceDatasets.rows.map(row => row.dataset_id);
@@ -162,7 +164,7 @@ router.post('/', authenticateToken, async (req, res) => {
     }
 
     const ownedDatasets = requestedDatasetIds.length > 0 ? await client.query(
-      `SELECT id, division_id, cluster_id, sales_zone_id, source_id, metadata, updated_at
+      `SELECT id, division_id, sales_zone_id, source_id, metadata, updated_at
        FROM datasets
        WHERE company_id = $1 AND status = 'active' AND id = ANY($2::int[])`,
       [req.user.company_id, requestedDatasetIds]
@@ -323,41 +325,6 @@ router.post('/', authenticateToken, async (req, res) => {
           ]
         );
       }
-      if (zone.dataset_version_id && !isExcluded) {
-        await client.query(
-          `INSERT INTO sop_cycle_datasets (
-             company_id, sop_cycle_id, dataset_id, role, snapshot_metadata, attached_by
-           ) VALUES ($1, $2, $3, 'primary', $4, $5)
-           ON CONFLICT (sop_cycle_id, dataset_id) DO NOTHING`,
-          [
-            req.user.company_id, cycle.id, zone.dataset_version_id,
-            {
-              cycleZoneId: cycleZoneResult.rows[0].id,
-              datasetVersion: zone.version_number || null
-            },
-            req.user.id
-          ]
-        );
-      }
-    }
-
-    for (const dataset of effectiveDivisionId ? [] : ownedDatasets.rows) {
-      await client.query(
-        `INSERT INTO sop_cycle_datasets (
-           company_id, sop_cycle_id, dataset_id, role, snapshot_metadata, attached_by
-         ) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          req.user.company_id,
-          cycle.id,
-          dataset.id,
-          dataset.id === requestedDatasetIds[0] ? 'primary' : 'supporting',
-          {
-            datasetUpdatedAt: dataset.updated_at,
-            workspace: dataset.metadata?.workspace || null,
-          },
-          req.user.id,
-        ]
-      );
     }
 
     if (sourceCycleId) {
@@ -442,45 +409,35 @@ router.post('/:cycleId/datasets', authenticateToken, async (req, res) => {
   try {
     const cycleId = parseCycleId(req.params.cycleId);
     const datasetId = parseCycleId(req.body.datasetId);
-    const role = req.body.role || 'supporting';
     if (!cycleId || !datasetId) return res.status(400).json({ error: 'Cycle and dataset IDs are required.' });
-    if (!['primary', 'supporting', 'baseline'].includes(role)) {
-      return res.status(400).json({ error: 'Invalid dataset role.' });
-    }
 
     const result = await pgPool.query(
-      `INSERT INTO sop_cycle_datasets (
-         company_id, sop_cycle_id, dataset_id, role, snapshot_metadata, attached_by
-       )
-       SELECT $1, sc.id, d.id, $4, $5, $6
-       FROM sop_cycles sc
-       JOIN datasets d ON d.id = $3
-         AND d.company_id = $1
-         AND d.status = 'active'
-         AND (sc.division_id IS NULL OR d.division_id = sc.division_id)
-       WHERE sc.id = $2 AND sc.company_id = $1
-         AND sc.status = 'draft'
-         AND NOT EXISTS (
-           SELECT 1
-           FROM sop_cycle_datasets existing_link
-           JOIN datasets existing_dataset ON existing_dataset.id = existing_link.dataset_id
-           WHERE existing_link.sop_cycle_id = sc.id
-             AND existing_dataset.division_id IS DISTINCT FROM d.division_id
-         )
-       ON CONFLICT (sop_cycle_id, dataset_id)
-       DO UPDATE SET role = EXCLUDED.role
-       RETURNING *`,
+      `UPDATE forecast_cycle_zones zone
+       SET dataset_version_id = dataset.id,
+           dataset_source_id = dataset.source_id,
+           status = 'draft',
+           cleaning_snapshot = '{}'::jsonb,
+           stale_skus = '[]'::jsonb,
+           updated_at = CURRENT_TIMESTAMP
+       FROM sop_cycles cycle, datasets dataset
+       WHERE cycle.id = zone.sop_cycle_id
+         AND cycle.id = $2
+         AND cycle.company_id = $1
+         AND cycle.status = 'draft'
+         AND dataset.id = $3
+         AND dataset.company_id = $1
+         AND dataset.division_id = cycle.division_id
+         AND dataset.sales_zone_id = zone.sales_zone_id
+         AND dataset.status = 'active'
+       RETURNING zone.*`,
       [
         req.user.company_id,
         cycleId,
         datasetId,
-        role,
-        req.body.snapshotMetadata || {},
-        req.user.id,
       ]
     );
     if (result.rows.length === 0) return res.status(404).json({ error: 'Cycle or dataset not found.' });
-    res.status(201).json({ success: true, link: result.rows[0] });
+    res.status(201).json({ success: true, zone: result.rows[0] });
   } catch (error) {
     console.error('[sop-cycles:attach-dataset] Error:', error);
     res.status(500).json({ error: 'Failed to attach dataset.', details: error.message });
@@ -496,18 +453,24 @@ router.delete('/:cycleId/datasets/:datasetId', authenticateToken, async (req, re
     }
 
     const result = await pgPool.query(
-      `DELETE FROM sop_cycle_datasets scd
-       USING sop_cycles sc
-       WHERE scd.sop_cycle_id = sc.id
-         AND scd.sop_cycle_id = $1
-         AND scd.dataset_id = $2
-         AND sc.company_id = $3
-         AND sc.status = 'draft'
-       RETURNING scd.id`,
+      `UPDATE forecast_cycle_zones zone
+       SET dataset_version_id = NULL,
+           dataset_source_id = NULL,
+           status = 'draft',
+           cleaning_snapshot = '{}'::jsonb,
+           stale_skus = '[]'::jsonb,
+           updated_at = CURRENT_TIMESTAMP
+       FROM sop_cycles cycle
+       WHERE cycle.id = zone.sop_cycle_id
+         AND cycle.id = $1
+         AND cycle.company_id = $3
+         AND cycle.status = 'draft'
+         AND zone.dataset_version_id = $2
+       RETURNING zone.id`,
       [cycleId, datasetId, req.user.company_id]
     );
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Draft cycle dataset link not found.' });
+      return res.status(404).json({ error: 'Draft cycle dataset selection not found.' });
     }
     res.json({ success: true });
   } catch (error) {
@@ -626,19 +589,6 @@ router.patch('/:cycleId/zones/:salesZoneId', authenticateToken, async (req, res)
     if (result.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Cycle sales zone not found.' });
-    }
-    if (datasetVersionId) {
-      await client.query(
-        `INSERT INTO sop_cycle_datasets (
-           company_id, sop_cycle_id, dataset_id, role, snapshot_metadata, attached_by
-         ) VALUES ($1, $2, $3, 'primary', $4, $5)
-         ON CONFLICT (sop_cycle_id, dataset_id)
-         DO UPDATE SET snapshot_metadata = EXCLUDED.snapshot_metadata`,
-        [
-          req.user.company_id, cycleId, Number(datasetVersionId),
-          { cycleZoneId: result.rows[0].id }, req.user.id
-        ]
-      );
     }
     await client.query('COMMIT');
     res.json({ success: true, zone: result.rows[0] });
@@ -860,7 +810,10 @@ router.post('/:cycleId/finalize', authenticateToken, async (req, res) => {
          AND sc.company_id = $2
          AND sc.status IN ('draft', 'active', 'locked', 'completed')
          AND EXISTS (
-           SELECT 1 FROM sop_cycle_datasets scd WHERE scd.sop_cycle_id = sc.id
+           SELECT 1 FROM forecast_cycle_zones zone
+           WHERE zone.sop_cycle_id = sc.id
+             AND zone.dataset_version_id IS NOT NULL
+             AND zone.status <> 'excluded'
          )
        FOR UPDATE`,
       [cycleId, req.user.company_id]

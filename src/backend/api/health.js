@@ -30,7 +30,7 @@ router.get('/health', async (req, res) => {
 router.get('/schema', async (req, res) => {
   try {
     const tables = [
-      'users', 'companies', 'divisions', 'clusters', 'datasets', 
+      'users', 'companies', 'divisions', 'sales_zones', 'division_sales_zones', 'datasets',
       'optimization_jobs', 'optimization_results', 'sop_cycles', 'sop_cycle_configs',
       'sales_zones', 'division_sales_zones', 'dataset_sources',
       'forecast_cycle_zones', 'forecast_zone_finalizations',

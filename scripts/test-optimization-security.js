@@ -59,17 +59,16 @@ try {
   const optimizationHash = crypto.randomUUID().replaceAll('-', '');
   const inserted = await pgPool.query(
     `INSERT INTO optimization_jobs (
-       company_id, cluster_id, user_id, sku_id, sku_code, dataset_id,
+       company_id, user_id, sku_id, sku_code, dataset_id,
        sop_cycle_id, sales_zone_id, cycle_zone_id, method, payload, reason,
        batch_id, status, progress, priority, optimization_id, optimization_hash
      ) VALUES (
-       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'tenant_security_fixture',
-       $12, 'pending', 0, $13, $14, $15
+       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'tenant_security_fixture',
+       $11, 'pending', 0, $12, $13, $14
      )
      RETURNING id`,
     [
       template.company_id,
-      template.cluster_id,
       targetSession.user_id,
       template.sku_id,
       template.sku_code,

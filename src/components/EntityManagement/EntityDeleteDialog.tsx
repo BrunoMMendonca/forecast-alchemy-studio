@@ -10,6 +10,7 @@ interface EntityUsage {
   hasData: boolean;
   datasetCount: number;
   clusterCount?: number;
+  salesZoneCount?: number;
   sopCount: number;
   totalCount: number;
 }
@@ -89,8 +90,9 @@ export const EntityDeleteDialog: React.FC<EntityDeleteDialogProps> = ({
     if (usage.datasetCount > 0) {
       items.push(`${usage.datasetCount} dataset${usage.datasetCount > 1 ? 's' : ''}`);
     }
-    if (usage.clusterCount && usage.clusterCount > 0) {
-      items.push(`${usage.clusterCount} cluster${usage.clusterCount > 1 ? 's' : ''}`);
+    const salesZoneCount = usage.salesZoneCount ?? usage.clusterCount;
+    if (salesZoneCount && salesZoneCount > 0) {
+      items.push(`${salesZoneCount} sales zone${salesZoneCount > 1 ? 's' : ''}`);
     }
     if (usage.sopCount > 0) {
       items.push(`${usage.sopCount} S&OP cycle${usage.sopCount > 1 ? 's' : ''}`);
@@ -197,7 +199,7 @@ export const EntityDeleteDialog: React.FC<EntityDeleteDialogProps> = ({
     </Dialog>
   );
 }; 
- 
+
  
  
  

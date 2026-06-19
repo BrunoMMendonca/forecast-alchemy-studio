@@ -16,6 +16,44 @@ async function initializeDatabase() {
     
     // Execute the schema
     await pgPool.query(schemaSQL);
+
+    const migrationsDirectory = path.resolve(__dirname, '../../database/migrations');
+    await pgPool.query(
+      `CREATE TABLE IF NOT EXISTS schema_migrations (
+         filename TEXT PRIMARY KEY,
+         applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+       )`
+    );
+    const migrationFiles = fs.readdirSync(migrationsDirectory)
+      .filter(file => file.endsWith('.sql'))
+      .sort();
+    for (const migrationFile of migrationFiles) {
+      const applied = await pgPool.query(
+        'SELECT 1 FROM schema_migrations WHERE filename = $1',
+        [migrationFile]
+      );
+      if (applied.rows.length > 0) continue;
+      const migrationSQL = fs.readFileSync(
+        path.join(migrationsDirectory, migrationFile),
+        'utf-8'
+      );
+      const client = await pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(migrationSQL);
+        await client.query(
+          'INSERT INTO schema_migrations (filename) VALUES ($1)',
+          [migrationFile]
+        );
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+      console.log(`Applied migration: ${migrationFile}`);
+    }
     
     console.log('✅ PostgreSQL database schema initialized successfully!');
     

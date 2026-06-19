@@ -42,7 +42,7 @@ router.get('/status', async (req, res) => {
       setupWizardAccessible: true,
       hasDatasets: false,
       divisionCount: 0,
-      clusterCount: 0,
+      salesZoneCount: 0,
       datasetCount: 0,
       companyCount: 1
     };
@@ -133,63 +133,6 @@ router.put('/divisions/:id', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('[API] Error updating division:', error);
     res.status(500).json({ error: 'Failed to update division' });
-  }
-});
-
-// Create cluster
-router.post('/clusters', authenticateToken, async (req, res) => {
-  try {
-    const { divisionId, name, description, countryCode, region } = req.body;
-    const companyId = req.user.company_id;
-
-    if (!name || !divisionId) {
-      return res.status(400).json({ error: 'Cluster name and division ID are required' });
-    }
-
-    const result = await pgPool.query(
-      'INSERT INTO clusters (company_id, division_id, name, description, country_code, region, is_active) VALUES ($1, $2, $3, $4, $5, $6, true) RETURNING id, name, description, country_code, region, is_active',
-      [companyId, divisionId, name, description || null, countryCode || null, region || null]
-    );
-
-    res.json({
-      success: true,
-      cluster: result.rows[0]
-    });
-  } catch (error) {
-    console.error('[API] Error creating cluster:', error);
-    res.status(500).json({ error: 'Failed to create cluster' });
-  }
-});
-
-// Update cluster
-router.put('/clusters/:id', authenticateToken, async (req, res) => {
-  try {
-    const clusterId = parseInt(req.params.id);
-    const { name, description, countryCode, region } = req.body;
-
-    if (!name) {
-      return res.status(400).json({ error: 'Cluster name is required' });
-    }
-
-    const result = await pgPool.query(
-      `UPDATE clusters SET name = $1, description = $2, country_code = $3,
-         region = $4, updated_at = CURRENT_TIMESTAMP, updated_by = $5
-       WHERE id = $6 AND company_id = $7
-       RETURNING id, name, description, country_code, region`,
-      [name, description || null, countryCode || null, region || null, req.user.id, clusterId, req.user.company_id]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Cluster not found' });
-    }
-
-    res.json({
-      success: true,
-      cluster: result.rows[0]
-    });
-  } catch (error) {
-    console.error('[API] Error updating cluster:', error);
-    res.status(500).json({ error: 'Failed to update cluster' });
   }
 });
 
@@ -332,28 +275,22 @@ router.post('/finalize', authenticateToken, async (req, res) => {
     const deletedDivisionIds = (orgStructure.deletedItems?.divisions || [])
       .map(item => parsePositiveId(item.id))
       .filter(Boolean);
-    const deletedClusterIds = (orgStructure.deletedItems?.clusters || [])
+    const deletedSalesZoneIds = (orgStructure.deletedItems?.clusters || [])
       .map(item => parsePositiveId(item.id))
       .filter(Boolean);
 
-    if (deletedClusterIds.length > 0) {
-      await client.query(
-        `UPDATE clusters
-         SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP, updated_by = $1
-         WHERE company_id = $2 AND id = ANY($3::int[])`,
-        [userId, companyId, deletedClusterIds]
-      );
+    if (deletedSalesZoneIds.length > 0) {
       await client.query(
         `UPDATE sales_zones
          SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP, updated_by = $1
          WHERE company_id = $2 AND id = ANY($3::int[])`,
-        [userId, companyId, deletedClusterIds]
+        [userId, companyId, deletedSalesZoneIds]
       );
       await client.query(
         `UPDATE division_sales_zones
          SET is_active = FALSE
          WHERE company_id = $1 AND sales_zone_id = ANY($2::int[])`,
-        [companyId, deletedClusterIds]
+        [companyId, deletedSalesZoneIds]
       );
     }
     if (deletedDivisionIds.length > 0) {
@@ -502,24 +439,6 @@ router.post('/finalize', authenticateToken, async (req, res) => {
           throw new Error(`A selected division for sales zone "${zone.name}" is unavailable.`);
         }
 
-        // Transitional compatibility row for legacy code still reading clusters.
-        await client.query(
-          `INSERT INTO clusters (
-             company_id, division_id, name, description, country_code, region,
-             is_active, created_by, updated_by
-           ) VALUES ($1, $2, $3, $4, $5, $6, TRUE, $7, $7)
-           ON CONFLICT (division_id, name)
-           DO UPDATE SET is_active = TRUE,
-                         description = EXCLUDED.description,
-                         country_code = EXCLUDED.country_code,
-                         region = EXCLUDED.region,
-                         updated_at = CURRENT_TIMESTAMP,
-                         updated_by = EXCLUDED.updated_by`,
-          [
-            companyId, divisionId, zone.name.trim(), zone.description || null,
-            zone.countryCode || null, zone.region || null, userId
-          ]
-        );
       }
     }
 
@@ -803,7 +722,6 @@ router.post('/finalize', authenticateToken, async (req, res) => {
       summary: {
         divisions: divisionIdsByName.size,
         salesZones: salesZoneIdsByName.size,
-        clusters: salesZoneIdsByName.size,
         mappings: fieldMappings.length,
       },
     });
@@ -847,76 +765,6 @@ router.post('/csv/create-divisions', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('[API] Error creating divisions from CSV:', error);
     res.status(500).json({ error: 'Failed to create divisions from CSV' });
-  }
-});
-
-// Create clusters from CSV (silent creation for setup wizard)
-router.post('/csv/create-clusters', authenticateToken, async (req, res) => {
-  try {
-    const { clusters, divisionNames, companyId } = req.body;
-    const userId = req.user.id;
-
-    if (!clusters || !Array.isArray(clusters)) {
-      return res.status(400).json({ error: 'Clusters array is required' });
-    }
-
-    const createdClusters = [];
-
-    if (divisionNames && divisionNames.length > 0) {
-      // Scenario 1: Division names provided - create clusters for specific divisions
-      const divisionsResult = await pgPool.query(
-        'SELECT id, name FROM divisions WHERE company_id = $1 AND name = ANY($2)',
-        [companyId, divisionNames]
-      );
-      const divisions = divisionsResult.rows;
-
-      // Create clusters for each matching division
-      for (const division of divisions) {
-        for (const clusterName of clusters) {
-          const result = await pgPool.query(
-            'INSERT INTO clusters (company_id, division_id, name, description, created_by, is_active) VALUES ($1, $2, $3, $4, $5, true) RETURNING id, name, division_id',
-            [companyId, division.id, clusterName, `Cluster: ${clusterName}`, userId]
-          );
-          createdClusters.push(result.rows[0]);
-        }
-      }
-    } else {
-      // Scenario 2: No division names provided - create clusters for all divisions
-      const divisionsResult = await pgPool.query(
-        'SELECT id, name FROM divisions WHERE company_id = $1',
-        [companyId]
-      );
-      const divisions = divisionsResult.rows;
-
-      if (divisions.length === 0) {
-        // No divisions exist yet - create a default division first
-        const defaultDivisionResult = await pgPool.query(
-          'INSERT INTO divisions (company_id, name, description, created_by, is_active) VALUES ($1, $2, $3, $4, true) RETURNING id, name',
-          [companyId, 'Default Division', 'Default division for cluster creation', userId]
-        );
-        divisions.push(defaultDivisionResult.rows[0]);
-      }
-
-      // Create clusters for each division
-      for (const division of divisions) {
-        for (const clusterName of clusters) {
-          const result = await pgPool.query(
-            'INSERT INTO clusters (company_id, division_id, name, description, created_by, is_active) VALUES ($1, $2, $3, $4, $5, true) RETURNING id, name, division_id',
-            [companyId, division.id, clusterName, `Cluster: ${clusterName}`, userId]
-          );
-          createdClusters.push(result.rows[0]);
-        }
-      }
-    }
-
-    res.json({
-      success: true,
-      message: `Created ${createdClusters.length} clusters`,
-      clusters: createdClusters
-    });
-  } catch (error) {
-    console.error('[API] Error creating clusters from CSV:', error);
-    res.status(500).json({ error: 'Failed to create clusters from CSV' });
   }
 });
 

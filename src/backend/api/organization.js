@@ -1,7 +1,7 @@
 import express from 'express';
 import { Pool } from 'pg';
 import { authenticateToken } from '../auth.js';
-import { getDivisions, getClusters, getSopCycles, getUserRoles } from '../db.js';
+import { getDivisions, getSopCycles, getUserRoles } from '../db.js';
 
 const router = express.Router();
 
@@ -26,13 +26,12 @@ async function checkDivisionDataUsage(divisionId) {
     `;
     const datasetResult = await client.query(datasetQuery, [divisionId]);
     
-    // Check if division is referenced in clusters
-    const clusterQuery = `
+    const salesZoneQuery = `
       SELECT COUNT(*) as count 
-      FROM clusters 
+      FROM division_sales_zones
       WHERE division_id = $1 AND is_active = true
     `;
-    const clusterResult = await client.query(clusterQuery, [divisionId]);
+    const salesZoneResult = await client.query(salesZoneQuery, [divisionId]);
     
     // Check if division is referenced in S&OP cycles
     const sopQuery = `
@@ -43,65 +42,14 @@ async function checkDivisionDataUsage(divisionId) {
     const sopResult = await client.query(sopQuery, [divisionId]);
     
     const totalUsage = parseInt(datasetResult.rows[0].count) + 
-                      parseInt(clusterResult.rows[0].count) + 
+                      parseInt(salesZoneResult.rows[0].count) +
                       parseInt(sopResult.rows[0].count);
     
     return {
       hasData: totalUsage > 0,
       datasetCount: parseInt(datasetResult.rows[0].count),
-      clusterCount: parseInt(clusterResult.rows[0].count),
+      salesZoneCount: parseInt(salesZoneResult.rows[0].count),
       sopCount: parseInt(sopResult.rows[0].count),
-      totalCount: totalUsage
-    };
-  } finally {
-    client.release();
-  }
-}
-
-// Helper function to check if cluster has associated data
-async function checkClusterDataUsage(clusterId) {
-  const client = await pgPool.connect();
-  try {
-    // Get the cluster's division_id
-    const clusterQuery = `
-      SELECT division_id FROM clusters WHERE id = $1
-    `;
-    const clusterResult = await client.query(clusterQuery, [clusterId]);
-    
-    if (clusterResult.rows.length === 0) {
-      return {
-        hasData: false,
-        divisionCount: 0,
-        clusterCount: 0,
-        totalCount: 0
-      };
-    }
-    
-    const divisionId = clusterResult.rows[0].division_id;
-    
-    // Check if the cluster's division has field mappings
-    const fieldMappingQuery = `
-      SELECT COUNT(*) as count 
-      FROM dataset_aggregatable_field_map 
-      WHERE division_id = $1
-    `;
-    const fieldMappingResult = await client.query(fieldMappingQuery, [divisionId]);
-    
-    // Check if there are other clusters in the same division
-    const otherClustersQuery = `
-      SELECT COUNT(*) as count 
-      FROM clusters 
-      WHERE division_id = $1 AND id != $2 AND is_active = true
-    `;
-    const otherClustersResult = await client.query(otherClustersQuery, [divisionId, clusterId]);
-    
-    const totalUsage = parseInt(fieldMappingResult.rows[0].count) + 
-                      parseInt(otherClustersResult.rows[0].count);
-    
-    return {
-      hasData: totalUsage > 0,
-      fieldMappingCount: parseInt(fieldMappingResult.rows[0].count),
-      otherClustersCount: parseInt(otherClustersResult.rows[0].count),
       totalCount: totalUsage
     };
   } finally {
@@ -205,7 +153,7 @@ router.delete('/divisions/:id', authenticateToken, async (req, res) => {
         error: 'Division is in use',
         details: {
           datasetCount: usage.datasetCount,
-          clusterCount: usage.clusterCount,
+          salesZoneCount: usage.salesZoneCount,
           sopCount: usage.sopCount,
           totalCount: usage.totalCount
         }
@@ -221,9 +169,8 @@ router.delete('/divisions/:id', authenticateToken, async (req, res) => {
         await client.query('DELETE FROM datasets WHERE division_id = $1', [id]);
       }
       
-      // Delete associated clusters
-      if (usage.clusterCount > 0) {
-        await client.query('DELETE FROM clusters WHERE division_id = $1', [id]);
+      if (usage.salesZoneCount > 0) {
+        await client.query('DELETE FROM division_sales_zones WHERE division_id = $1', [id]);
       }
       
       // Delete associated S&OP cycles
@@ -327,174 +274,6 @@ router.get('/divisions/:id/usage', authenticateToken, async (req, res) => {
   } catch (error) {
     console.error('Error checking division usage:', error);
     res.status(500).json({ error: 'Failed to check division usage' });
-  }
-});
-
-// Get clusters for a company
-router.get('/clusters', authenticateToken, async (req, res) => {
-  try {
-    const companyId = req.user.company_id;
-    const clusters = await getClusters(companyId);
-    res.json(clusters);
-  } catch (error) {
-    console.error('[API] Error fetching clusters:', error);
-    res.status(500).json({ error: 'Failed to fetch clusters' });
-  }
-});
-
-// GET /api/clusters/:id/usage - Get cluster usage statistics
-router.get('/clusters/:id/usage', authenticateToken, async (req, res) => {
-  const { id } = req.params;
-  
-  try {
-    const usage = await checkClusterDataUsage(id);
-    res.json({ 
-      clusterId: id,
-      usage: usage
-    });
-  } catch (error) {
-    console.error('Error checking cluster usage:', error);
-    res.status(500).json({ error: 'Failed to check cluster usage' });
-  }
-});
-
-// DELETE /api/clusters/:id - Soft delete cluster
-router.delete('/clusters/:id', authenticateToken, async (req, res) => {
-  const { id } = req.params;
-  const forceHardDelete = req.headers['x-force-hard-delete'] === 'true';
-  const userId = req.user.id;
-  
-  const client = await pgPool.connect();
-  try {
-    await client.query('BEGIN');
-    
-    // Check if cluster exists
-    const clusterQuery = 'SELECT * FROM clusters WHERE id = $1 AND company_id = $2';
-    const clusterResult = await client.query(clusterQuery, [id, req.user.company_id]);
-    
-    if (clusterResult.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Cluster not found' });
-    }
-    
-    const cluster = clusterResult.rows[0];
-    
-    // Check if cluster is already deleted
-    if (!cluster.is_active) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Cluster is already deleted' });
-    }
-    
-    // Check data usage
-    const usage = await checkClusterDataUsage(id);
-    
-    if (usage.hasData && !forceHardDelete) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ 
-        error: 'Cluster is in use',
-        details: {
-          fieldMappingCount: usage.fieldMappingCount,
-          otherClustersCount: usage.otherClustersCount,
-          totalCount: usage.totalCount
-        }
-      });
-    }
-    
-    if (usage.hasData && forceHardDelete) {
-      // Hard delete - remove all associated data
-      console.log(`Hard deleting cluster ${id} with ${usage.totalCount} associated records`);
-      
-      // Delete associated field mappings for the division
-      if (usage.fieldMappingCount > 0) {
-        await client.query('DELETE FROM dataset_aggregatable_field_map WHERE division_id = (SELECT division_id FROM clusters WHERE id = $1)', [id]);
-      }
-      
-      // Delete other clusters in the same division
-      if (usage.otherClustersCount > 0) {
-        await client.query('DELETE FROM clusters WHERE division_id = (SELECT division_id FROM clusters WHERE id = $1) AND id != $1', [id]);
-      }
-      
-      // Delete the cluster
-      await client.query('DELETE FROM clusters WHERE id = $1', [id]);
-      
-      await client.query('COMMIT');
-      return res.json({ 
-        success: true, 
-        method: 'hard',
-        message: 'Cluster and all associated data deleted permanently'
-      });
-    } else {
-      // Soft delete - no associated data
-      console.log(`Soft deleting cluster ${id} (no associated data)`);
-      
-      const updateQuery = `
-        UPDATE clusters 
-        SET is_active = false, deleted_at = NOW(), deleted_by = $1
-        WHERE id = $2
-      `;
-      await client.query(updateQuery, [userId, id]);
-      
-      await client.query('COMMIT');
-      return res.json({ 
-        success: true, 
-        method: 'soft',
-        message: 'Cluster soft deleted successfully'
-      });
-    }
-  } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Error deleting cluster:', error);
-    res.status(500).json({ error: 'Failed to delete cluster' });
-  } finally {
-    client.release();
-  }
-});
-
-// PUT /api/clusters/:id/restore - Restore soft deleted cluster
-router.put('/clusters/:id/restore', authenticateToken, async (req, res) => {
-  const { id } = req.params;
-  const userId = req.user.id;
-  
-  const client = await pgPool.connect();
-  try {
-    await client.query('BEGIN');
-    
-    // Check if cluster exists
-    const clusterQuery = 'SELECT * FROM clusters WHERE id = $1 AND company_id = $2';
-    const clusterResult = await client.query(clusterQuery, [id, req.user.company_id]);
-    
-    if (clusterResult.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Cluster not found' });
-    }
-    
-    const cluster = clusterResult.rows[0];
-    
-    // Check if cluster is already active
-    if (cluster.is_active) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Cluster is already active' });
-    }
-    
-    // Restore the cluster
-    const restoreQuery = `
-      UPDATE clusters 
-      SET is_active = true, deleted_at = NULL, deleted_by = NULL
-      WHERE id = $1
-    `;
-    await client.query(restoreQuery, [id]);
-    
-    await client.query('COMMIT');
-    res.json({ 
-      success: true, 
-      message: 'Cluster restored successfully' 
-    });
-  } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('Error restoring cluster:', error);
-    res.status(500).json({ error: 'Failed to restore cluster' });
-  } finally {
-    client.release();
   }
 });
 

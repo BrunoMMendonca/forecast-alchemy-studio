@@ -1970,7 +1970,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
           setupWizardAccessible: false,
           hasDatasets: Boolean(state.orgStructure.csvImportData),
           divisionCount: result.summary?.divisions || 0,
-          clusterCount: result.summary?.clusters || 0,
+          clusterCount: result.summary?.salesZones || 0,
           datasetCount: state.orgStructure.csvImportData ? 1 : 0,
           companyCount: 1,
         },
