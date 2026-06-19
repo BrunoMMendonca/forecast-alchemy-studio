@@ -18,7 +18,7 @@ export const useModelParameters = (aiForecastModelOptimizationEnabled: boolean =
           name: model.displayName || model.id,
           displayName: model.displayName,
           description: model.description || '',
-          enabled: true, // Default to enabled
+          enabled: model.enabled !== false,
           // --- Parameter sets ---
           manualParameters: { ...model.defaultParameters },
           gridParameters: undefined,
@@ -35,6 +35,8 @@ export const useModelParameters = (aiForecastModelOptimizationEnabled: boolean =
           optimizationReasoning: undefined,
           optimizationMethod: undefined,
           isWinner: false
+          ,
+          parametersMeta: model.parameters || []
         }));
         setModels(transformedModels);
       } catch (error) {

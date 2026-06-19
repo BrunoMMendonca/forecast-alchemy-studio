@@ -151,8 +151,9 @@ export class ARIMAModel extends BaseModel {
       throw new Error('Model must be trained before validation');
     }
 
+    let values = [];
     try {
-      const values = testData.map(d => {
+      values = testData.map(d => {
         if (typeof d === 'object') {
           return d.sales || d.Sales || d.value || d.amount || d;
         }

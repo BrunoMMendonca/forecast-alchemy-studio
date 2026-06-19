@@ -1,20 +1,18 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Button } from '@/components/ui/button';
 import { FloatingSettingsButton } from '@/components/FloatingSettingsButton';
 import { StepNavigation } from '@/components/StepNavigation';
-import { List, Loader2, CheckCircle, XCircle, X, LogOut, User } from 'lucide-react';
+import { ApplicationShell } from '@/components/ApplicationShell';
 import { useUnifiedState } from '@/hooks/useUnifiedState';
 import { fetchAvailableModels } from '@/utils/modelConfig';
 import { useGlobalSettings } from '@/hooks/useGlobalSettings';
-import { useExistingDataDetection } from '@/hooks/useExistingDataDetection';
-import { cn } from '@/lib/utils';
 import { OptimizationQueuePopup } from '@/components/OptimizationQueuePopup';
-import { useToast } from '@/hooks/use-toast';
+import { ForecastCycleBar } from '@/components/ForecastCycleBar';
 import { CsvUploadResult } from '@/components/CsvImportWizard';
 import { ForecastResult, ModelConfig } from '@/types/forecast';
 import { useSKUStore } from '@/store/skuStore';
 import { useOptimizationStatusContext } from '@/contexts/OptimizationStatusContext';
+import type { ForecastCycle } from '@/types/forecastCycle';
 
 const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
   const { summary } = useOptimizationStatusContext();
@@ -66,6 +64,7 @@ const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
 
 export const MainLayout: React.FC = () => {
   const location = useLocation();
+  const { skuGroups } = useOptimizationStatusContext();
   const showFloatingButton = location.pathname.startsWith('/forecast');
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -111,107 +110,40 @@ export const MainLayout: React.FC = () => {
   
   const [aiError, setAiError] = useState<string | null>(null);
   const [batchId, setBatchId] = useState<string | null>(null);
-  const [isAutoLoading, setIsAutoLoading] = useState(true);
+  const [isAutoLoading] = useState(false);
   const [models, setModels] = useState<ModelConfig[]>([]); // Local model state
   const [modelsLoaded, setModelsLoaded] = useState(false); // Track if models have been successfully loaded
   const [datasetCount, setDatasetCount] = useState<number>(1);
+  const [activeCycle, setActiveCycle] = useState<ForecastCycle | null>(null);
   const modelsLoadAttemptedRef = useRef(false); // Track if we've attempted to load models
   // =====================================
 
   const globalSettings = useGlobalSettings({
     onSettingsChange: async (changedSetting: string) => {
-      // Trigger optimization when metric weights change
-      if (['mapeWeight', 'rmseWeight', 'maeWeight', 'accuracyWeight'].includes(changedSetting)) {
-        if (processedDataInfo && processedDataInfo.skuList && processedDataInfo.skuList.length > 0) {
-          try {
-            // Get available models
-            const models = await fetchAvailableModels();
-            const modelIds = models.map(m => m.id);
-            
-            // Determine which methods to run
-            const methodsToRun = ['grid'];
-            
-            let totalJobsCreated = 0;
-            
-            // Create optimization jobs for all SKUs with metric weight change reason
-            for (const method of methodsToRun) {
-              const response = await fetch('/api/jobs', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  skus: processedDataInfo.skuList,
-                  models: modelIds,
-                  method,
-                  reason: 'metric_weight_change',
-                  datasetId: processedDataInfo.datasetId,
-                  batchId: Date.now().toString()
-                }),
-              });
-
-              if (response.ok) {
-                const result = await response.json();
-                totalJobsCreated += result.jobsCreated || 0;
-              } else {
-                throw new Error(`Failed to create ${method} optimization jobs`);
-              }
-            }
-            
-            if (totalJobsCreated > 0) {
-              toast({
-                title: "Optimization Triggered",
-                description: `Metric weights changed. Started optimization for ${processedDataInfo.skuList.length} SKUs using ${methodsToRun.join(' and ')} methods.`,
-                variant: "default",
-              });
-            }
-          } catch (error) {
-            console.error('Error triggering optimization for metric weight change:', error);
-            toast({
-              title: "Error",
-              description: "Failed to trigger optimization for metric weight change.",
-              variant: "destructive",
-            });
-          }
-        }
+      if (activeCycle?.id) {
+        const token = localStorage.getItem('sessionToken');
+        await fetch(`/api/sop-cycles/${activeCycle.id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            status: 'active',
+            settings: { resultsStale: true, staleReason: `settings:${changedSetting}` },
+          }),
+        });
+        setActiveCycle(current => current ? {
+          ...current,
+          status: 'active',
+          settings: { ...current.settings, resultsStale: true, staleReason: `settings:${changedSetting}` },
+        } : current);
       }
     }
   });
-  const { toast } = useToast();
-  const { autoLoadLastDataset } = useExistingDataDetection();
 
   const selectedSKU = useSKUStore(state => state.selectedSKU);
   const setSelectedSKU = useSKUStore(state => state.setSelectedSKU);
-
-  // Auto-load last dataset on app start
-  useEffect(() => {
-    const loadLastDataset = async () => {
-      // Only auto-load if we're on the forecast page and no data is currently loaded
-      if (location.pathname.startsWith('/forecast') && !processedDataInfo) {
-        try {
-          const result = await autoLoadLastDataset();
-          if (result) {
-            setProcessedDataInfo(result);
-            setCurrentStep(1); // Navigate to step 1 (Clean & Prepare)
-            toast({
-              title: "Dataset Auto-Loaded",
-              description: `Loaded your last dataset: ${result.summary.skuCount} products`,
-              variant: "default",
-            });
-          }
-        } catch (error) {
-          console.error('[MainLayout] Failed to auto-load last dataset:', error);
-        } finally {
-          setIsAutoLoading(false);
-        }
-      } else {
-        // If we're not on forecast page or already have data, stop loading immediately
-        setIsAutoLoading(false);
-      }
-    };
-
-    // Small delay to ensure the app is fully initialized
-    const timer = setTimeout(loadLastDataset, 500);
-    return () => clearTimeout(timer);
-  }, [location.pathname, processedDataInfo, autoLoadLastDataset, setProcessedDataInfo, setCurrentStep, toast]);
 
   useEffect(() => {
     // Clear persisted SKU if there are no datasets/SKUs loaded
@@ -222,6 +154,54 @@ export const MainLayout: React.FC = () => {
       setSelectedSKU(processedDataInfo.skuList[0]);
     }
   }, [processedDataInfo, selectedSKU, setSelectedSKU]);
+
+  useEffect(() => {
+    const cycleBatches = skuGroups.flatMap(group =>
+      Object.values(group.batches).filter(batch => batch.cycleId === activeCycle?.id)
+    );
+    const cycleTotals = cycleBatches.reduce((totals, batch) => ({
+      total: totals.total + batch.totalJobs,
+      completed: totals.completed + batch.completedJobs,
+      failed: totals.failed + batch.failedJobs,
+      cancelled: totals.cancelled + batch.cancelledJobs,
+      skipped: totals.skipped + batch.skippedJobs,
+      active: totals.active + batch.pendingJobs + batch.runningJobs,
+    }), { total: 0, completed: 0, failed: 0, cancelled: 0, skipped: 0, active: 0 });
+    const processable = cycleTotals.total - cycleTotals.cancelled - cycleTotals.skipped;
+    const finished = processable > 0 &&
+      cycleTotals.completed + cycleTotals.failed >= processable &&
+      cycleTotals.active === 0;
+    if (!finished || !activeCycle?.id || activeCycle.settings?.resultsStale === false) return;
+
+    const token = localStorage.getItem('sessionToken');
+    fetch(`/api/sop-cycles/${activeCycle.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        status: 'active',
+        settings: {
+          optimizationStatus: cycleTotals.failed > 0 ? 'optimized_with_warnings' : 'optimized',
+          resultsStale: false,
+          optimizedAt: new Date().toISOString(),
+        },
+      }),
+    }).then(response => {
+      if (response.ok) {
+        setActiveCycle(current => current ? {
+          ...current,
+          settings: {
+            ...current.settings,
+            optimizationStatus: cycleTotals.failed > 0 ? 'optimized_with_warnings' : 'optimized',
+            resultsStale: false,
+            optimizedAt: new Date().toISOString(),
+          },
+        } : current);
+      }
+    }).catch(error => console.error('Failed to update dataset optimization status:', error));
+  }, [activeCycle, skuGroups]);
 
   // Fetch models from backend on app start
   useEffect(() => {
@@ -341,6 +321,8 @@ export const MainLayout: React.FC = () => {
     batchId,
     setBatchId,
     isAutoLoading,
+    activeCycle,
+    setActiveCycle,
     models,
     updateModel,
     clearModels,
@@ -355,45 +337,54 @@ export const MainLayout: React.FC = () => {
   }, [stepNavRef, currentStep, location.pathname]);
 
   return (
-    <div className="flex h-screen bg-gray-100 dark:bg-gray-900">
-      <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="bg-white dark:bg-gray-800 shadow-sm">
-          <div className="max-w-7xl mx-auto py-4 px-4 sm:px-6 lg:px-8 flex justify-between items-center">
-            <div className="flex items-center">
-              <img src="/forecast_alchemy_logo.svg" alt="Forecast Alchemy Logo" className="h-10 w-auto mr-2" />
-              <h1 className="text-xl font-bold text-gray-800 dark:text-gray-200">Forecast Alchemy</h1>
-            </div>
-            <div className="flex items-center gap-4">
-              {user && (
-                <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
-                  <User className="h-5 w-5" />
-                  <span>{user.username}</span>
-                </div>
+    <>
+      <ApplicationShell
+        user={user}
+        onLogout={handleLogout}
+        headerContent={
+          <>
+              {processedDataInfo?.datasetId && (
+                <>
+                  <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700">
+                    Dataset: {processedDataInfo.datasetName || `Dataset ${processedDataInfo.datasetId}`}
+                  </span>
+                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">
+                    Cycle: {processedDataInfo.workspaceStatus || 'imported'}
+                  </span>
+                </>
               )}
-              <Button variant="ghost" onClick={handleLogout} className="flex items-center gap-2 text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100">
-                <LogOut className="h-4 w-4" />
-                <span>Logout</span>
-              </Button>
-            </div>
-          </div>
+          </>
+        }
+        navigation={
+          <>
           <div ref={stepNavRef}>
             <StepNavigation
               currentStep={currentStep}
               onStepClick={handleStepClick}
               uploadSummary={processedDataInfo?.summary ?? null}
               forecastResultsLength={forecastResults.length}
+              unrestrictedAdmin={Boolean(user?.is_super_admin)}
             />
           </div>
-        </header>
-        <main className="flex-1 overflow-y-auto p-4 md:p-6">
-          <Outlet context={outletContext} />
-        </main>
-      </div>
+          {location.pathname === '/forecast' && processedDataInfo?.divisionId && (
+            <ForecastCycleBar
+              divisionId={processedDataInfo.divisionId}
+              activeDatasetId={processedDataInfo.datasetId}
+              activeCycle={activeCycle}
+              onCycleChange={setActiveCycle}
+            />
+          )}
+          </>
+        }
+      >
+        <Outlet context={outletContext} />
+      </ApplicationShell>
       <OptimizationQueuePopup
           isOpen={isQueueOpen}
           onOpenChange={setIsQueueOpen}
           currentDataset={processedDataInfo ? {
             datasetId: processedDataInfo.datasetId,
+            cycleId: activeCycle?.id,
             filename: processedDataInfo.datasetId ? `dataset_${processedDataInfo.datasetId}` : undefined,
             name: processedDataInfo.datasetId ? `dataset_${processedDataInfo.datasetId}` : undefined
           } : null}
@@ -413,6 +404,7 @@ export const MainLayout: React.FC = () => {
           setSettingsOpen={setSettingsOpen}
           currentDataset={processedDataInfo ? {
             datasetId: processedDataInfo.datasetId,
+            cycleId: activeCycle?.id,
             filename: processedDataInfo.datasetId ? `dataset_${processedDataInfo.datasetId}` : undefined,
             name: processedDataInfo.datasetId ? `dataset_${processedDataInfo.datasetId}` : undefined
           } : null}
@@ -422,6 +414,6 @@ export const MainLayout: React.FC = () => {
         />
       </div>
       {/* Zustand debug panel moved to Debug tab in settings */}
-    </div>
+    </>
   );
 };

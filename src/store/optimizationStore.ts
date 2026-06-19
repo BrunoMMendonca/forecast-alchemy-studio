@@ -70,7 +70,7 @@ export const useOptimizationStore = create<OptimizationStore>((set) => ({
     };
   }),
   reset: () => set({ state: {} }),
-})); 
+}));
 
 // New structure types
 export type ModelMethod = 'grid' | 'ai' | 'manual';
@@ -135,7 +135,10 @@ export const useModelUIStore = create<ModelUIStoreV2>((set, get) => ({
     }
     
     // Validate filePath format to prevent "default" or invalid entries
-    if (filePath === 'default' || !filePath.includes('Original_CSV_Upload-')) {
+    if (
+      filePath === 'default'
+      || (!filePath.includes('Original_CSV_Upload-') && !filePath.startsWith('dataset_'))
+    ) {
       console.warn('[Zustand] setParameters called with invalid filePath:', filePath, '. Ignoring.');
       return { modelUIState: store.modelUIState };
     }
@@ -173,7 +176,10 @@ export const useModelUIStore = create<ModelUIStoreV2>((set, get) => ({
       return { modelUIState: store.modelUIState };
     }
     // Validate filePath format to prevent "default" or invalid entries
-    if (filePath === 'default' || !filePath.includes('Original_CSV_Upload-')) {
+    if (
+      filePath === 'default'
+      || (!filePath.includes('Original_CSV_Upload-') && !filePath.startsWith('dataset_'))
+    ) {
       console.warn('[Zustand] setSelectedMethod called with invalid filePath:', filePath, '. Ignoring.');
       return { modelUIState: store.modelUIState };
     }

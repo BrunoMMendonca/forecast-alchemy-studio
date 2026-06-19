@@ -45,6 +45,17 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
 }) => {
   const { toast } = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const getAuthHeaders = (includeJson = false): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    const sessionToken = localStorage.getItem('sessionToken');
+    if (sessionToken) {
+      headers.Authorization = `Bearer ${sessionToken}`;
+    }
+    if (includeJson) {
+      headers['Content-Type'] = 'application/json';
+    }
+    return headers;
+  };
   
   // Use Zustand store instead of local state
   const selectedSKU = useSKUStore(state => state.selectedSKU);
@@ -281,7 +292,10 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
       let existingOperations: CleaningOperation[] = [];
       if (canonicalDatasetId) {
         try {
-          const response = await fetch(`/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`);
+          const response = await fetch(
+            `/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`,
+            { headers: getAuthHeaders() }
+          );
           if (response.ok) {
             const result = await response.json();
             if (result.success && result.cleaningMetadata) {
@@ -307,7 +321,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
           
           const response = await fetch('/api/save-cleaned-data', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: getAuthHeaders(true),
             body: JSON.stringify({ 
               cleaningMetadata,
               datasetId: canonicalDatasetId
@@ -455,7 +469,10 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
     let existingOperations: CleaningOperation[] = [];
     if (canonicalDatasetId) {
       try {
-        const response = await fetch(`/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`);
+        const response = await fetch(
+          `/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`,
+          { headers: getAuthHeaders() }
+        );
         if (response.ok) {
           const result = await response.json();
           if (result.success && result.cleaningMetadata) {
@@ -493,7 +510,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
 
       const response = await fetch('/api/save-cleaned-data', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({ 
           cleaningMetadata,
           datasetId: canonicalDatasetId
@@ -509,7 +526,8 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
       console.log('[OutlierDetection] Saved cleaning metadata:', result);
 
       // Update local state
-      const updatedCleanedData = cleanedData.map(item => {
+      const baseData = cleanedData.length > 0 ? cleanedData : data;
+      const updatedCleanedData = baseData.map(item => {
         if (item['Material Code'] === dataPoint['Material Code'] && item['Date'] === dataPoint['Date']) {
           return { ...item, Sales: value, note: note || undefined };
         }
@@ -582,7 +600,10 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
     let existingOperations: CleaningOperation[] = [];
     if (canonicalDatasetId) {
       try {
-        const response = await fetch(`/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`);
+        const response = await fetch(
+          `/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`,
+          { headers: getAuthHeaders() }
+        );
         if (response.ok) {
           const result = await response.json();
           if (result.success && result.cleaningMetadata) {
@@ -614,7 +635,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
 
       const response = await fetch('/api/save-cleaned-data', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getAuthHeaders(true),
         body: JSON.stringify({ 
           cleaningMetadata,
           datasetId: canonicalDatasetId
@@ -630,7 +651,8 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
       console.log('[OutlierDetection] Modal saved cleaning metadata:', result);
 
       // Update local state
-      const updatedData = cleanedData.map(item => {
+      const baseData = cleanedData.length > 0 ? cleanedData : data;
+      const updatedData = baseData.map(item => {
         if (item['Material Code'] === sku && item['Date'] === date) {
           return { ...item, Sales: value, note: note || undefined };
         }

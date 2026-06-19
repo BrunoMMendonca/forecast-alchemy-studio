@@ -9,6 +9,7 @@ interface DivisionCardsProps {
   onClearDivisionSelection: () => void;
   isWithoutDivisionColumn?: boolean;
   showClearButton?: boolean;
+  context?: 'mapping' | 'cadence';
 }
 
 export const DivisionCards: React.FC<DivisionCardsProps> = ({
@@ -17,12 +18,15 @@ export const DivisionCards: React.FC<DivisionCardsProps> = ({
   onDivisionSelect,
   onClearDivisionSelection,
   isWithoutDivisionColumn = false,
-  showClearButton = true
+  showClearButton = true,
+  context = 'mapping'
 }) => {
   return (
     <div className="bg-white border border-gray-200 rounded-lg p-6 mb-6">
       <div className="flex items-center justify-between mb-4">
-        <p className="font-medium mb-1">Division-Specific Field Mapping</p>
+        <p className="font-medium mb-1">
+          {context === 'cadence' ? 'Division-specific cadence' : 'Division-Specific Field Mapping'}
+        </p>
         {selectedDivisionForMapping && showClearButton && (
           <Button
             variant="outline"
@@ -35,7 +39,11 @@ export const DivisionCards: React.FC<DivisionCardsProps> = ({
         )}
       </div>
       <p className="text-gray-600 mb-4">
-        {isWithoutDivisionColumn
+        {context === 'cadence'
+          ? selectedDivisionForMapping
+            ? `Selected division: "${selectedDivisionForMapping}". Its cadence is edited independently from the company default and other divisions.`
+            : 'Select a division to configure an independent override of the company planning cadence.'
+          : isWithoutDivisionColumn
           ? selectedDivisionForMapping
             ? `Selected division: "${selectedDivisionForMapping}". Upload a CSV file for this division. Each division can have its own CSV file.`
             : 'Select a division to upload a CSV file for that division. Each division can have its own CSV file.'
@@ -142,4 +150,4 @@ export const DivisionCards: React.FC<DivisionCardsProps> = ({
       </div>
     </div>
   );
-}; 
+};

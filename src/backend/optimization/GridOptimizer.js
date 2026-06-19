@@ -1,8 +1,52 @@
 import { modelFactory } from '../models/index.js';
+import { getModelDefinition } from '../models/registry.js';
+import { classifyDemand } from './DemandClassifier.js';
+import { createSearchStrategy } from './SearchStrategies.js';
+import {
+  createEvaluationPlan,
+  scoreForecastMetrics,
+  TimeSeriesEvaluator
+} from './TimeSeriesEvaluator.js';
+
+export class OptimizationCancelledError extends Error {
+  constructor(message = 'Optimization was cancelled.') {
+    super(message);
+    this.name = 'OptimizationCancelledError';
+    this.code = 'OPTIMIZATION_CANCELLED';
+  }
+}
+
+export class OptimizationBudgetError extends Error {
+  constructor(message, code = 'OPTIMIZATION_BUDGET_EXCEEDED') {
+    super(message);
+    this.name = 'OptimizationBudgetError';
+    this.code = code;
+  }
+}
 
 export class GridOptimizer {
   constructor() {
     this.modelFactory = modelFactory;
+    this.evaluator = new TimeSeriesEvaluator({ modelFactory });
+  }
+
+  scoreResults(results, metricWeights = null) {
+    for (const result of results) {
+      if (!result.success) {
+        result.compositeScore = -Infinity;
+        continue;
+      }
+      const scored = scoreForecastMetrics({
+        wape: result.wape ?? (Number.isFinite(result.mape) ? result.mape / 100 : null),
+        rmsse: result.rmsse ?? null,
+        mase: result.mase ?? null,
+        biasPercent: result.biasPercent ?? null
+      }, metricWeights);
+      result.compositeScore = scored.score;
+      result.metricWeights = scored.weights;
+      result.objectiveLoss = scored.loss;
+    }
+    return results;
   }
 
   // Get parameter grids dynamically from model metadata
@@ -242,36 +286,6 @@ export class GridOptimizer {
       issues.push('Data contains Infinity values');
     }
 
-    // Check for all zeros
-    const allZero = salesValues.every(v => v === 0);
-    if (allZero) {
-      issues.push('All sales values are zero - no forecasting possible');
-    }
-
-    // Check for all same values
-    const allSame = salesValues.every(v => v === salesValues[0]);
-    if (allSame && !allZero) {
-      issues.push('All sales values are identical - insufficient variation for forecasting');
-    }
-
-    // Check for insufficient data
-    if (salesValues.length < 5) {
-      issues.push(`Insufficient data points (${salesValues.length}) - need at least 5 for meaningful forecasting`);
-    }
-
-    // Check for insufficient variation
-    const uniqueValues = new Set(salesValues);
-    if (uniqueValues.size < 3) {
-      issues.push(`Insufficient variation (${uniqueValues.size} unique values) - need at least 3 for meaningful forecasting`);
-    }
-
-    // Log data statistics
-    const minVal = Math.min(...salesValues);
-    const maxVal = Math.max(...salesValues);
-    const range = maxVal - minVal;
-    const nonZeroCount = salesValues.filter(v => v !== 0).length;
-    
-
     // If there are critical issues, throw an error
     if (issues.length > 0) {
       const errorMessage = `Data validation failed:\n${issues.join('\n')}`;
@@ -299,10 +313,16 @@ export class GridOptimizer {
   }
 
   // Validate which models can work with the given data
-  validateModelCompatibility(data, modelTypes, seasonalPeriod = null) {
+  validateModelCompatibility(
+    data,
+    modelTypes,
+    seasonalPeriod = null,
+    evaluationConfig = {},
+    demandProfile = null
+  ) {
     const dataLength = data.length;
-    const validationRatio = 0.2; // Match frontend and backend default
-    const trainingDataLength = Math.floor(dataLength * (1 - validationRatio));
+    const horizon = Number(evaluationConfig.horizon || 3);
+    const trainingDataLength = dataLength - horizon;
     
     const validModels = [];
     const invalidModels = [];
@@ -314,19 +334,29 @@ export class GridOptimizer {
     for (const modelType of modelTypes) {
       let isValid = true;
       let reason = '';
+      const definition = getModelDefinition(modelType);
+      const supportedPatterns = definition?.demandPatterns || [];
+      if (
+        demandProfile
+        && supportedPatterns.length > 0
+        && !supportedPatterns.includes(demandProfile.classification)
+      ) {
+        isValid = false;
+        reason = `${definition.id} is not eligible for ${demandProfile.classification} demand.`;
+      }
 
       const req = requirements[modelType];
-      if (!req) {
+      if (isValid && !req) {
         // For unknown models, assume they need at least 5 training observations
         if (trainingDataLength < 5) {
           isValid = false;
-          reason = `${modelType} requires at least 5 training observations (you have ${trainingDataLength} training points from ${dataLength} total points)`;
+          reason = `${modelType} requires at least 5 training observations plus a ${horizon}-period final horizon`;
         }
-      } else {
+      } else if (isValid) {
         const minTrain = Number(req.minObservations);
         if (trainingDataLength < minTrain) {
           isValid = false;
-          reason = `${modelType} requires at least ${minTrain} training observations (you have ${trainingDataLength} training points from ${dataLength} total points)`;
+          reason = `${modelType} requires at least ${minTrain} training observations plus a ${horizon}-period final horizon`;
         }
       }
 
@@ -353,93 +383,52 @@ export class GridOptimizer {
   }
 
   // Evaluate a single model configuration
-  async evaluateModel(modelType, parameters, trainingData, validationData, seasonalPeriod = null) {
+  async evaluateModel(
+    modelType,
+    parameters,
+    data,
+    folds,
+    seasonalPeriod = null,
+    metricWeights = null,
+    shouldCancel = null
+  ) {
     const startTime = Date.now();
-    
-    // Log the evaluation attempt
-
-    
-    // Log data samples for debugging
-    if (trainingData.length > 0) {
-      const sampleValues = trainingData.slice(0, 5).map(d => {
-        if (typeof d === 'object') {
-          return d.Sales ?? d.sales ?? d.value ?? d.amount ?? 0;
-        }
-        return d;
-      });
-
-    }
-    
-    // Check for data quality issues
-    const allValues = trainingData.map(d => {
-      if (typeof d === 'object') {
-        return d.Sales ?? d.sales ?? d.value ?? d.amount ?? 0;
-      }
-      return d;
-    });
-    
-    const hasNaN = allValues.some(v => isNaN(v));
-    const hasInfinity = allValues.some(v => !isFinite(v));
-    const allZeros = allValues.every(v => v === 0);
-    const hasVariation = new Set(allValues).size > 1;
-    
-    if (hasNaN || hasInfinity) {
-      console.warn(`[GridOptimizer] ⚠️ Data quality issues detected:`, {
-        hasNaN, hasInfinity, allZeros, hasVariation
-      });
-    }
-    
-    // Calculate basic statistics for debugging
-    const validValues = allValues.filter(v => typeof v === 'number' && !isNaN(v) && isFinite(v));
-    if (validValues.length > 0) {
-      const minVal = Math.min(...validValues);
-      const maxVal = Math.max(...validValues);
-
-    }
-    
     try {
-      // Create and train model using the new async createModel method
-
-      
-      // Pass seasonalPeriod for seasonal models
-      const model = await this.modelFactory.createModel(modelType, parameters, seasonalPeriod);
-
-      console.log(`[GridOptimizer] Created model instance:`, {
+      const evaluation = await this.evaluator.evaluate({
         modelType,
-        instanceType: model.constructor.name,
-        hasTrainMethod: typeof model.train === 'function',
-        trainMethodSource: model.train.toString().substring(0, 50)
+        parameters,
+        data,
+        folds,
+        seasonalPeriod,
+        metricWeights,
+        shouldCancel
       });
-
-      await model.train(trainingData);
-      
-      // If ARIMA or SARIMA in auto mode, extract fitted parameters
-      let resultParameters = { ...parameters };
-      if ((modelType === 'arima' || modelType === 'sarima') && parameters.auto === true && typeof model.getFittedOrder === 'function') {
-        const fitted = model.getFittedOrder();
-        if (fitted && Object.keys(fitted).length > 0) {
-          resultParameters = { ...parameters, ...fitted };
-        }
-      }
-      
-
-      const validation = model.validate(validationData);
-      
       const duration = Date.now() - startTime;
-
-      
       return {
         modelType,
-        parameters: resultParameters,
-        accuracy: validation.accuracy,
-        mape: validation.mape,
-        rmse: validation.rmse,
-        mae: validation.mae,
+        parameters,
+        ...evaluation.metrics,
+        mape: evaluation.metrics.wape === null ? null : evaluation.metrics.wape * 100,
+        accuracy: evaluation.metrics.wape === null
+          ? null
+          : Math.max(0, 100 * (1 - evaluation.metrics.wape)),
+        compositeScore: evaluation.score,
+        objectiveLoss: evaluation.loss,
+        metricWeights: evaluation.weights,
+        objective: evaluation.objective,
+        folds: evaluation.folds,
+        intervalCalibration: evaluation.intervalCalibration,
         success: true,
         error: null,
         duration
       };
     } catch (error) {
+      if (error.code === 'OPTIMIZATION_CANCELLED') {
+        throw new OptimizationCancelledError(error.message);
+      }
+      if (error.code?.startsWith('OPTIMIZATION_')) {
+        throw error;
+      }
       const duration = Date.now() - startTime;
       console.error(`[GridOptimizer] ❌ ${modelType} evaluation failed in ${duration}ms`);
       console.error(`[GridOptimizer] Error details:`, {
@@ -447,26 +436,8 @@ export class GridOptimizer {
         parameters: JSON.stringify(parameters),
         errorMessage: error.message,
         errorStack: error.stack,
-        trainingDataLength: trainingData.length,
-        validationDataLength: validationData.length
+        folds: folds.length
       });
-      
-      // Log additional context for specific error types
-      if (error.message.includes('NaN') || error.message.includes('Infinity') || 
-          error.message.includes('maximum double value') || error.message.includes('unique solution')) {
-        console.error(`[GridOptimizer] 🔍 NUMERICAL ERROR DETECTED - Additional context:`);
-        console.error(`[GridOptimizer] Model: ${modelType}`);
-        console.error(`[GridOptimizer] Parameters: ${JSON.stringify(parameters)}`);
-        console.error(`[GridOptimizer] Training data summary:`, {
-          length: trainingData.length,
-          sample: trainingData.slice(0, 3).map(d => {
-            if (typeof d === 'object') {
-              return d.sales || d.Sales || d.value || d.amount || d;
-            }
-            return d;
-          })
-        });
-      }
       
       return {
         modelType,
@@ -483,7 +454,16 @@ export class GridOptimizer {
   }
 
   // Run grid search optimization
-  async runGridSearch(data, modelTypes = null, progressCallback = null, frequency = null, seasonalPeriod = null) {
+  async runGridSearch(
+    data,
+    modelTypes = null,
+    progressCallback = null,
+    frequency = null,
+    seasonalPeriod = null,
+    metricWeights = null,
+    evaluationConfig = {},
+    control = {}
+  ) {
     // Validate and preprocess data first
     const processedData = this.validateAndPreprocessData(data);
 
@@ -493,7 +473,50 @@ export class GridOptimizer {
     }
 
     // Validate model compatibility with the data
-    const compatibility = this.validateModelCompatibility(processedData, modelTypes, seasonalPeriod);
+    const resolvedEvaluationConfig = {
+      horizon: Math.max(1, Number(evaluationConfig.horizon || 3)),
+      tuningFolds: Math.max(1, Number(evaluationConfig.tuningFolds || 3)),
+      finalFolds: 1,
+      maxCandidates: Math.max(1, Number(evaluationConfig.maxCandidates || 500)),
+      maxRuntimeMs: Math.max(100, Number(evaluationConfig.maxRuntimeMs || 300000)),
+      maxHeapMb: Math.max(64, Number(evaluationConfig.maxHeapMb || 1024)),
+      searchStrategy: evaluationConfig.searchStrategy || 'grid',
+      randomSeed: Number(evaluationConfig.randomSeed || 42),
+      randomCandidates: Math.max(1, Number(evaluationConfig.randomCandidates || 50))
+    };
+    const startedAt = Date.now();
+    const deadline = startedAt + resolvedEvaluationConfig.maxRuntimeMs;
+    const checkpoint = async () => {
+      if (await control.shouldCancel?.()) {
+        throw new OptimizationCancelledError();
+      }
+      if (Date.now() > deadline) {
+        throw new OptimizationBudgetError(
+          `Optimization exceeded its ${resolvedEvaluationConfig.maxRuntimeMs}ms runtime budget.`,
+          'OPTIMIZATION_TIMEOUT'
+        );
+      }
+      const heapUsedMb = process.memoryUsage().heapUsed / (1024 * 1024);
+      if (heapUsedMb > resolvedEvaluationConfig.maxHeapMb) {
+        throw new OptimizationBudgetError(
+          `Optimization exceeded its ${resolvedEvaluationConfig.maxHeapMb}MB heap budget `
+          + `(currently ${heapUsedMb.toFixed(1)}MB).`,
+          'OPTIMIZATION_MEMORY_BUDGET_EXCEEDED'
+        );
+      }
+    };
+    const demandProfile = classifyDemand(processedData.map(row =>
+      Number(typeof row === 'object'
+        ? row.Sales ?? row.sales ?? row.value ?? row.amount
+        : row)
+    ));
+    const compatibility = this.validateModelCompatibility(
+      processedData,
+      modelTypes,
+      seasonalPeriod,
+      resolvedEvaluationConfig,
+      demandProfile
+    );
     const validModelTypes = compatibility.validModels;
 
     if (validModelTypes.length === 0) {
@@ -516,36 +539,56 @@ export class GridOptimizer {
       this._customGrids = null;
     }
 
-    // Split data for validation
-    const { training, validation } = this.splitData(processedData);
-    
-    if (training.length === 0 || validation.length === 0) {
-      throw new Error('Insufficient data for training and validation split');
-    }
-
-
-
     const results = [];
     let totalCombinations = 0;
     let completedCombinations = 0;
+    const searchStrategy = createSearchStrategy(resolvedEvaluationConfig);
+    const candidatesByModel = {};
 
     // Calculate total combinations
     for (const modelType of validModelTypes) {
-      const combinations = this.generateParameterCombinations(modelType, seasonalPeriod);
+      const combinations = searchStrategy.select(
+        this.generateParameterCombinations(modelType, seasonalPeriod)
+      );
+      candidatesByModel[modelType] = combinations;
       totalCombinations += combinations.length;
-
+    }
+    if (totalCombinations > resolvedEvaluationConfig.maxCandidates) {
+      throw new OptimizationBudgetError(
+        `Optimization requested ${totalCombinations} candidates, exceeding the `
+        + `${resolvedEvaluationConfig.maxCandidates}-candidate budget.`
+      );
     }
 
-
-
-    // Run grid search for each model type
+    const evaluationPlans = {};
     for (const modelType of validModelTypes) {
-
-      const combinations = this.generateParameterCombinations(modelType, seasonalPeriod);
+      const combinations = candidatesByModel[modelType];
+      const requirement = this.modelFactory.getModelDataRequirements(seasonalPeriod)[modelType];
+      const plan = createEvaluationPlan({
+        dataLength: processedData.length,
+        minTrainingObservations: Number(requirement?.minObservations || 5),
+        ...resolvedEvaluationConfig
+      });
+      evaluationPlans[modelType] = plan;
+      if (combinations.length > 1 && plan.tuning.length === 0) {
+        throw new Error(
+          `${modelType} needs additional history to tune ${combinations.length} parameter configurations `
+          + `without reusing the final evaluation fold.`
+        );
+      }
       
       for (const parameters of combinations) {
-        // Evaluate model
-        const result = await this.evaluateModel(modelType, parameters, training, validation, seasonalPeriod);
+        await checkpoint();
+        const result = await this.evaluateModel(
+          modelType,
+          parameters,
+          processedData,
+          plan.tuning.length > 0 ? plan.tuning : plan.final,
+          seasonalPeriod,
+          metricWeights,
+          checkpoint
+        );
+        result.evaluationStage = plan.tuning.length > 0 ? 'tuning' : 'final';
         results.push(result);
         
         completedCombinations++;
@@ -566,8 +609,44 @@ export class GridOptimizer {
       }
     }
 
-    // Sort results by accuracy (descending)
-    results.sort((a, b) => b.accuracy - a.accuracy);
+    results.sort(
+      (a, b) => (b.compositeScore ?? b.accuracy) - (a.compositeScore ?? a.accuracy)
+    );
+
+    for (const modelType of validModelTypes) {
+      await checkpoint();
+      const modelResults = results.filter(result => result.modelType === modelType && result.success);
+      if (modelResults.length === 0) continue;
+      const tuningWinner = modelResults[0];
+      const finalEvaluation = await this.evaluateModel(
+        modelType,
+        tuningWinner.parameters,
+        processedData,
+        evaluationPlans[modelType].final,
+        seasonalPeriod,
+        metricWeights,
+        checkpoint
+      );
+      Object.assign(tuningWinner, {
+        ...finalEvaluation,
+        tuningMetrics: {
+          mae: tuningWinner.mae,
+          rmse: tuningWinner.rmse,
+          wape: tuningWinner.wape,
+          mase: tuningWinner.mase,
+          rmsse: tuningWinner.rmsse,
+          bias: tuningWinner.bias,
+          biasPercent: tuningWinner.biasPercent,
+          compositeScore: tuningWinner.compositeScore
+        },
+        evaluationStage: 'final',
+        isParameterWinner: true
+      });
+    }
+    results.sort(
+      (a, b) => Number(Boolean(b.isParameterWinner)) - Number(Boolean(a.isParameterWinner))
+        || (b.compositeScore ?? -Infinity) - (a.compositeScore ?? -Infinity)
+    );
 
     const successfulResults = results.filter(r => r.success);
     console.log(`[GridOptimizer] ✅ Grid search completed: ${successfulResults.length}/${results.length} successful (${((successfulResults.length/results.length)*100).toFixed(1)}%)`);
@@ -576,8 +655,14 @@ export class GridOptimizer {
       results,
       bestResult: results[0],
       summary: this.generateSummary(results),
-      trainingDataSize: training.length,
-      validationDataSize: validation.length,
+      evaluationPlans,
+      evaluationConfig: resolvedEvaluationConfig,
+      searchStrategy: {
+        id: searchStrategy.id,
+        seed: searchStrategy.seed || null,
+        candidatesEvaluated: totalCombinations
+      },
+      demandProfile,
       modelCompatibility: compatibility
     };
   }
@@ -626,4 +711,4 @@ export class GridOptimizer {
   getTopResults(results, n = 5) {
     return results.filter(r => r.success).slice(0, n);
   }
-} 
+}

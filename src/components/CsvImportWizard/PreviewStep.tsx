@@ -18,7 +18,7 @@ const PREVIEW_ROW_LIMIT = 15;
 const TransposeDiagramSVG = () => {
   return (
     <div className="flex justify-center my-4">
-      <svg width="1125" height="225" viewBox="0 0 1125 375" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <svg className="h-auto max-w-full" width="1125" height="225" viewBox="0 0 1125 375" fill="none" xmlns="http://www.w3.org/2000/svg">
         <rect x="30" y="45" width="375" height="330" rx="27" fill="#fbe9e7" stroke="#fbbf24"/>
         <text x="225" y="90" textAnchor="middle" fontSize="33" fontWeight="bold" fill="#b45309">Dates as Rows</text>
         <text x="75" y="157.5" fontSize="22.5" fontWeight="bold" fill="#b45309">Date</text>
@@ -89,6 +89,7 @@ interface PreviewStepProps {
   onDateFormatChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
   numberFormat: string;
   onNumberFormatChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
+  compact?: boolean;
 }
 
 export const PreviewStep: React.FC<PreviewStepProps> = ({
@@ -113,13 +114,16 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
   onDateFormatChange,
   numberFormat,
   onNumberFormatChange,
+  compact = false,
 }) => {
   console.log('[renderContent] PreviewStep numberFormat:', numberFormat);
 
   // AI Preview
   if (aiCsvImportEnabled && aiStep === 'ai-preview' && aiTransformedData) {
     const totalRows = aiTransformedData.length;
-    const previewCols = aiResultColumns;
+    const previewCols = compact && aiResultColumns.length > 8
+      ? [...aiResultColumns.slice(0, 4), ...aiResultColumns.slice(-4)]
+      : aiResultColumns;
     
     return (
       <div className="space-y-4">
@@ -189,7 +193,7 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {(aiTransformedData || []).slice(0, PREVIEW_ROW_LIMIT).map((row, i) => (
+              {(aiTransformedData || []).slice(0, compact ? 6 : PREVIEW_ROW_LIMIT).map((row, i) => (
                 <tr key={i}>
                   {previewCols.map((col, j) => (
                     <td key={j} className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{row[col]}</td>
@@ -290,17 +294,21 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
     '1 234.56',
     '1234',
   ];
+  const visibleColumnIndexes = compact && header.length > 8
+    ? [...header.slice(0, 4).map((_, index) => index), ...header.slice(-4).map((_, index) => header.length - 4 + index)]
+    : header.map((_, index) => index);
+  const hiddenColumnCount = header.length - visibleColumnIndexes.length;
 
   return (
-    <div className="space-y-4">
+    <div className={compact ? 'space-y-3' : 'space-y-4'}>
       <div className="font-medium text-slate-800 mb-1">Import CSV - Step 1: Upload & Preview</div>
       <div className="text-slate-600 text-sm mb-2 text-center">
         We expect your CSV to have <a href="#" className="text-blue-600 underline">dates as columns</a> (one row per product/SKU).<br />
         If the preview below looks wrong, click the button below to switch the orientation.
       </div>
-      <TransposeDiagramSVG />
+      {!compact && <TransposeDiagramSVG />}
       <div className="space-y-4">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
             <label htmlFor="separator" className="text-sm">Separator:</label>
             <select
@@ -378,16 +386,22 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
               📊 Showing sample of {data.length} rows from your dataset
               {data.length >= PREVIEW_ROW_LIMIT}
             </div>
-            <div className="overflow-x-auto border rounded">
-              <table className="min-w-full text-xs">
+            {hiddenColumnCount > 0 && (
+              <div className="text-center text-xs text-slate-500">
+                Compact preview: {hiddenColumnCount} middle period columns are hidden. All columns will still be imported.
+              </div>
+            )}
+            <div className="overflow-hidden border rounded">
+              <table className="w-full table-fixed text-xs">
                 <thead>
                   <tr>
-                    {header && header.map((h, i) => {
+                    {visibleColumnIndexes.map(i => {
+                      const h = header[i];
                       const hasError = typeof h === 'string' && h.includes('❌ Invalid');
                       return (
                         <th 
                           key={i} 
-                          className={`px-2 py-1 border-b whitespace-nowrap ${
+                          className={`truncate px-2 py-1 border-b ${
                             hasError ? 'bg-red-100 border-red-400' : 'bg-slate-100'
                           }`}
                         >
@@ -398,9 +412,10 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {data && data.map((row, i) => (
+                  {data && data.slice(0, compact ? 6 : data.length).map((row, i) => (
                     <tr key={i} className="bg-white border-b hover:bg-gray-50">
-                      {header && header.map((displayHeader, j) => {
+                      {visibleColumnIndexes.map(j => {
+                        const displayHeader = header[j];
                         // Use original header for data access, display header for display
                         const originalHeader = originalHeaders[j] || displayHeader;
                         const cellValue = row[originalHeader];
@@ -408,7 +423,7 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
                         return (
                           <td 
                             key={j} 
-                            className={`px-4 py-2 whitespace-nowrap ${
+                            className={`truncate px-2 py-1.5 ${
                               hasError ? 'bg-red-50 border-l-4 border-red-400' : ''
                             }`}
                           >
@@ -547,4 +562,4 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
       </div>
     </div>
   );
-}; 
+};

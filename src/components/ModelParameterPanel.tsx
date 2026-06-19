@@ -3,6 +3,7 @@ import { ModelConfig } from '@/types/forecast';
 import { SalesData } from '@/types/forecast';
 import { ModelCard } from './ModelCard';
 import { useSKUStore } from '@/store/skuStore';
+import { fetchModelRequirements } from '@/utils/modelConfig';
 
 interface ModelParameterPanelProps {
   models: ModelConfig[];
@@ -15,6 +16,7 @@ interface ModelParameterPanelProps {
   aiForecastModelOptimizationEnabled?: boolean;
   datasetId: number;
   uuid: string;
+  cycleZoneId?: number;
   onViewChart?: (modelId: string) => void;
 }
 
@@ -29,6 +31,7 @@ export const ModelParameterPanel: React.FC<ModelParameterPanelProps> = ({
   aiForecastModelOptimizationEnabled,
   datasetId,
   uuid,
+  cycleZoneId,
   onViewChart
 }) => {
   console.log('[ModelParameterPanel] datasetId:', datasetId, 'uuid:', uuid);
@@ -51,8 +54,7 @@ export const ModelParameterPanel: React.FC<ModelParameterPanelProps> = ({
     const fetchRequirements = async () => {
       setLoadingReqs(true);
       try {
-        const res = await fetch('/api/models/data-requirements');
-        const reqs = await res.json();
+        const reqs = await fetchModelRequirements();
         setRequirements(reqs);
       } catch (err) {
         setRequirements({});
@@ -111,6 +113,7 @@ export const ModelParameterPanel: React.FC<ModelParameterPanelProps> = ({
           selectedSKU={selectedSKU}
           filePath={`dataset_${datasetId}`}
           uuid={uuid}
+          cycleZoneId={cycleZoneId}
           data={data}
           onToggle={() => onToggleModel(model.id)}
           onUpdateParameter={(parameter, value) => onUpdateParameter(model.id, parameter, typeof value === 'number' ? value : parseFloat(value as string) || 0)}

@@ -32,6 +32,8 @@ router.get('/schema', async (req, res) => {
     const tables = [
       'users', 'companies', 'divisions', 'clusters', 'datasets', 
       'optimization_jobs', 'optimization_results', 'sop_cycles', 'sop_cycle_configs',
+      'sales_zones', 'division_sales_zones', 'dataset_sources',
+      'forecast_cycle_zones', 'forecast_zone_finalizations',
       'aggregatable_field_defs', 'dataset_aggregatable_field_map'
     ];
     

@@ -4,7 +4,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { TrendingUp, BarChart3, Settings, RefreshCw, Calendar } from 'lucide-react';
+import { TrendingUp, BarChart3, Settings, RefreshCw, Calendar, Package } from 'lucide-react';
 import { ModelParameterPanel } from '../ModelParameterPanel';
 import { useForecastWizardStore } from '@/store/forecastWizardStore';
 import { useOptimizationStatusContext } from '@/contexts/OptimizationStatusContext';
@@ -23,6 +23,7 @@ interface ReviewTuneStepProps {
   isOptimizing?: boolean;
   processedDataInfo?: any;
   datasetId?: number;
+  cycleZoneId?: number;
   companyId?: string; // New: company identifier
 }
 
@@ -34,6 +35,7 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
   isOptimizing,
   processedDataInfo,
   datasetId,
+  cycleZoneId,
   companyId = 'default_company' // Default company ID
 }) => {
   const { setOptimizationResults, selectedModel, setSelectedModel } = useForecastWizardStore();
@@ -60,11 +62,44 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
   // Forecast periods configuration
   const [forecastPeriods, setForecastPeriods] = useState<number[]>([6, 12, 24]); // 6, 12, 24 months
   const [selectedPeriods, setSelectedPeriods] = useState<number[]>([12]); // Default to 12 months
+  const [lifecycleContext, setLifecycleContext] = useState<{
+    currentPhase?: string | null;
+    previousPhase?: string | null;
+    changedForCycle?: boolean;
+    isStale?: boolean;
+  } | null>(null);
   
   // Get optimization results for the current SKU
   const skuGroup = skuGroups.find(group => group.sku === selectedSKU);
   const effectiveDatasetId = datasetId || processedDataInfo?.datasetId || 0;
   const effectiveUUID = processedDataInfo?.optimizationId || processedDataInfo?.uuid || 'default';
+
+  useEffect(() => {
+    if (!cycleZoneId || !selectedSKU) {
+      setLifecycleContext(null);
+      return;
+    }
+    const controller = new AbortController();
+    const token = localStorage.getItem('sessionToken');
+    fetch(
+      `/api/forecast/lifecycle-context?cycleZoneId=${cycleZoneId}&sku=${encodeURIComponent(selectedSKU)}`,
+      {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal: controller.signal,
+      }
+    )
+      .then(async response => {
+        if (!response.ok) throw new Error('Failed to load lifecycle context');
+        return response.json();
+      })
+      .then(result => setLifecycleContext(result.lifecycle || null))
+      .catch(error => {
+        if (error.name !== 'AbortError') {
+          console.warn('[ReviewTuneStep] Lifecycle context unavailable:', error);
+        }
+      });
+    return () => controller.abort();
+  }, [cycleZoneId, selectedSKU]);
 
   // Use the best results mapping hook
   const { bestResults, refreshBestResults } = useBestResultsMapping(
@@ -302,6 +337,7 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
           aiForecastModelOptimizationEnabled={aiForecastModelOptimizationEnabled}
           datasetId={effectiveDatasetId}
           uuid={effectiveUUID}
+          cycleZoneId={cycleZoneId}
           onViewChart={handleViewChart}
         />
       </div>
@@ -396,6 +432,41 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
 
   return (
     <div className="space-y-6">
+      {lifecycleContext?.currentPhase && (
+        <Card className={lifecycleContext.changedForCycle || lifecycleContext.isStale
+          ? 'border-amber-300 bg-amber-50'
+          : 'border-blue-200 bg-blue-50/50'
+        }>
+          <CardContent className="flex items-start gap-3 p-4">
+            <Package className="mt-0.5 h-5 w-5 text-blue-700" />
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium">Product lifecycle</span>
+                <Badge variant="outline" className="capitalize">
+                  {lifecycleContext.currentPhase.replace(/-/g, ' ')}
+                </Badge>
+                {(lifecycleContext.changedForCycle || lifecycleContext.isStale) && (
+                  <Badge className="bg-amber-600">Review priority</Badge>
+                )}
+              </div>
+              {lifecycleContext.previousPhase
+                && lifecycleContext.previousPhase !== lifecycleContext.currentPhase && (
+                  <p className="text-sm text-amber-800">
+                    Lifecycle changed from {lifecycleContext.previousPhase.replace(/-/g, ' ')}
+                    {' '}to {lifecycleContext.currentPhase.replace(/-/g, ' ')}.
+                    Re-optimize and review this SKU before approval.
+                  </p>
+                )}
+              {lifecycleContext.currentPhase === 'launch' && !lifecycleContext.previousPhase && (
+                <p className="text-sm text-blue-800">
+                  This is a launch-stage SKU. Review limited history and model suitability carefully.
+                </p>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Optimization Results */}
       <Card>
         <CardHeader>

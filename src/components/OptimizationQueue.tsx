@@ -27,15 +27,11 @@ import {
   Ban,
   Trash2,
   AlertTriangle,
-  Play,
-  Pause,
-  Square,
   Settings,
   Database,
   FileText,
   SkipForward,
   Info,
-  Merge,
   Circle,
   X,
 } from 'lucide-react';
@@ -114,7 +110,7 @@ const getStatusDisplayText = (status: string) => {
     case 'cancelled':
       return 'Cancelled';
     case 'skipped':
-      return 'Merged with existing optimization';
+      return 'Skipped';
     default:
       return status;
   }
@@ -134,7 +130,7 @@ const StatusIcon = ({ status }: { status: string }) => {
     case 'cancelled':
       return <Ban className="h-4 w-4 text-gray-500" />;
     case 'skipped':
-      return <Merge className="h-4 w-4 text-orange-500" />;
+      return <SkipForward className="h-4 w-4 text-orange-500" />;
     default:
       return <Circle className="h-4 w-4 text-gray-400" />;
   }
@@ -144,15 +140,18 @@ const StatusIcon = ({ status }: { status: string }) => {
 const BatchCard = ({ 
   batch, 
   onCancel, 
-  onPause, 
-  onResume 
+  onRetry,
+  statusFilter,
 }: { 
   batch: OptimizationBatch;
   onCancel: (id: string) => void;
-  onPause: (id: string) => void;
-  onResume: (id: string) => void;
+  onRetry: (id: string) => void;
+  statusFilter?: string[];
 }) => {
   const isActive = batch.isOptimizing;
+  const visibleOptimizations = Object.values(batch.optimizations).filter(
+    optimization => !statusFilter || statusFilter.includes(optimization.status)
+  );
 
   return (
     <Card className={cn(
@@ -225,10 +224,10 @@ const BatchCard = ({
           <div className="text-center">
             <div className="flex flex-col items-center">
               <span className="text-lg font-bold text-orange-600 flex items-center gap-1">
-                <Merge className="h-4 w-4 text-orange-500" />
+                <SkipForward className="h-4 w-4 text-orange-500" />
                 {batch.skippedJobs || 0}
               </span>
-              <span className="text-xs text-gray-500">Merged</span>
+              <span className="text-xs text-gray-500">Skipped</span>
             </div>
           </div>
           <div className="text-center">
@@ -238,7 +237,7 @@ const BatchCard = ({
         </div>
 
         {/* Optimizations table */}
-        {Object.values(batch.optimizations).length > 0 && (
+        {visibleOptimizations.length > 0 && (
           <div className="overflow-x-auto">
             <Table>
               <TableHeader>
@@ -247,10 +246,11 @@ const BatchCard = ({
                   <TableHead className="w-32">Optimization Reason</TableHead>
                   <TableHead className="w-24">Progress</TableHead>
                   <TableHead className="w-24">Status</TableHead>
+                  <TableHead>Explanation</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {Object.values(batch.optimizations).map((optimization) => (
+                {visibleOptimizations.map((optimization) => (
                   <TableRow key={optimization.optimizationId}>
                     <TableCell>
                       <div className="text-sm font-medium">{optimization.modelDisplayName}</div>
@@ -278,14 +278,40 @@ const BatchCard = ({
                               </TooltipTrigger>
                               <TooltipContent>
                                 <p className="max-w-xs">
-                                  This optimization was merged with an existing one. 
-                                  It will use the latest data when the optimization runs.
+                                  {optimization.error || optimization.eligibility?.explanation
+                                    || 'This optimization was skipped automatically because its model requirements were not met.'}
                                 </p>
                               </TooltipContent>
                             </Tooltip>
                           </TooltipProvider>
                         )}
+                        {optimization.status === 'failed' && (
+                          <Button size="sm" variant="outline" onClick={() => onRetry(optimization.optimizationId)}>
+                            Retry
+                          </Button>
+                        )}
+                        {(optimization.status === 'pending' || optimization.status === 'running') && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => onCancel(optimization.optimizationId)}
+                          >
+                            Cancel
+                          </Button>
+                        )}
                       </div>
+                    </TableCell>
+                    <TableCell>
+                      <p className={cn(
+                        "max-w-md text-xs",
+                        optimization.status === 'failed' ? "text-red-700" : "text-gray-600"
+                      )}>
+                        {optimization.error
+                          || optimization.eligibility?.explanation
+                          || (optimization.status === 'skipped'
+                            ? 'Model requirements were not met.'
+                            : '—')}
+                      </p>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -302,12 +328,14 @@ interface OptimizationQueueProps {
   isOpen: boolean;
   onOpenChange: (isOpen: boolean) => void;
   datasetId?: number;
+  cycleId?: number;
 }
 
 export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
   isOpen,
   onOpenChange,
   datasetId,
+  cycleId,
 }) => {
   const { toast } = useToast();
   const {
@@ -320,21 +348,21 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
     isLoading,
     error,
     cancelOptimization,
-    pauseOptimization,
-    resumeOptimization,
+    retryOptimization,
     fetchOptimizations,
   } = useOptimizationStatusContext();
 
   const [activeTab, setActiveTab] = useState('active');
-  const [showSkippedBanner, setShowSkippedBanner] = useState(true); // Show banner by default
-  const [showMergedInfo, setShowMergedInfo] = useState(false); // Control merged info visibility
+  const [showSkippedInfo, setShowSkippedInfo] = useState(false);
 
   const handleClearCompleted = async () => {
     try {
+      const sessionToken = localStorage.getItem('sessionToken');
       const response = await fetch('/api/jobs/clear-completed', { 
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
         },
         body: JSON.stringify({ 
           datasetId: datasetId 
@@ -359,10 +387,12 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
   const handleResetAll = async () => {
     if (window.confirm('Are you sure you want to reset all optimizations? This action cannot be undone.')) {
       try {
+        const sessionToken = localStorage.getItem('sessionToken');
         const response = await fetch('/api/jobs/reset', { 
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
           },
           body: JSON.stringify({ 
             datasetId: datasetId 
@@ -409,31 +439,6 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
             </div>
           ) : (
             <>
-              {/* Skipped Jobs Banner 
-              {showSkippedBanner && summary.skipped > 0 && (
-                <div className="mb-4 p-4 bg-orange-50 border border-orange-200 rounded-lg">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <Merge className="h-5 w-5 text-orange-600" />
-                      <div>
-                        <div className="text-sm font-medium text-orange-800">
-                          {summary.skipped} job(s) were merged
-                        </div>
-                        <div className="text-xs text-orange-700">
-                          These jobs were merged with existing optimizations to avoid duplicates.
-                          Check the "Merged" tab for details.
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setShowSkippedBanner(false)}
-                      className="text-orange-600 hover:text-orange-800"
-                    >
-                      <XCircle className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              )}*/}
               {/* Summary stats */}
               <div className="grid grid-cols-5 gap-4 mb-6">
                 <Card>
@@ -461,8 +466,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                 <Card>
                   <CardContent className="p-4">
                     <div className="flex items-center gap-2">
-                      <Merge className="h-4 w-4 text-orange-500" />
-                      <span className="text-sm text-gray-600">Merged</span>
+                      <SkipForward className="h-4 w-4 text-orange-500" />
+                      <span className="text-sm text-gray-600">Skipped</span>
                     </div>
                     <div className="text-2xl font-bold text-orange-600">
                       {summary.skipped || 0}
@@ -516,8 +521,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                     Completed ({summary.completed})
                   </TabsTrigger>
                   <TabsTrigger value="skipped" className="flex items-center gap-2">
-                    <Merge className="h-4 w-4" />
-                    Merged ({summary.skipped})
+                    <SkipForward className="h-4 w-4" />
+                    Skipped ({summary.skipped})
                   </TabsTrigger>
                   <TabsTrigger value="failed" className="flex items-center gap-2">
                     <XCircle className="h-4 w-4" />
@@ -537,8 +542,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                           key={`active-${batch.batchId}-${index}`}
                           batch={batch}
                           onCancel={cancelOptimization}
-                          onPause={pauseOptimization}
-                          onResume={resumeOptimization}
+                          onRetry={retryOptimization}
+                          statusFilter={['pending', 'running']}
                         />
                       ))
                     )}
@@ -557,8 +562,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                           key={`completed-${batch.batchId}-${index}`}
                           batch={batch}
                           onCancel={cancelOptimization}
-                          onPause={pauseOptimization}
-                          onResume={resumeOptimization}
+                          onRetry={retryOptimization}
+                          statusFilter={['completed']}
                         />
                       ))
                     )}
@@ -567,24 +572,24 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
 
                 <TabsContent value="skipped" className="mt-4">
                   <div className="mb-4">
-                    {!showMergedInfo && (
+                    {!showSkippedInfo && (
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => setShowMergedInfo(true)}
+                        onClick={() => setShowSkippedInfo(true)}
                         className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
                       >
                         <Info className="h-4 w-4 mr-2" />
-                        Learn more about merged optimizations
+                        Learn more about skipped optimizations
                       </Button>
                     )}
                     
-                    {showMergedInfo && (
+                    {showSkippedInfo && (
                       <div className="mt-3 p-3 bg-blue-50 border border-blue-200 rounded-lg relative">
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => setShowMergedInfo(false)}
+                          onClick={() => setShowSkippedInfo(false)}
                           className="absolute top-2 right-2 h-6 w-6 p-0 text-gray-500 hover:text-gray-700 hover:bg-blue-100"
                         >
                           <X className="h-4 w-4" />
@@ -592,11 +597,11 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                         <div className="flex items-start gap-2 pr-8">
                           <Info className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
                           <div className="text-sm text-blue-800">
-                            <p className="font-medium mb-1">About Merged Optimizations</p>
+                            <p className="font-medium mb-1">About Skipped Optimizations</p>
                             <p>
-                              When you see "Merged with existing optimization", it means the system detected a duplicate optimization request 
-                              and combined it with an existing one. The optimization will use the <strong>latest data</strong> from your dataset 
-                              when it runs, so your recent changes (data cleaning, edits, etc.) will be included.
+                              Skipped jobs were requested but not run because the selected model's
+                              requirements were not met—for example, the SKU may not have enough
+                              history. They finish automatically and do not block the batch.
                             </p>
                           </div>
                         </div>
@@ -606,7 +611,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                   <div className="space-y-4 max-h-96 overflow-y-auto">
                     {skippedOptimizations.length === 0 ? (
                       <div className="text-center py-8 text-gray-500">
-                        No merged optimizations
+                        No skipped optimizations
                       </div>
                     ) : (
                       skippedOptimizations.map((batch, index) => (
@@ -614,8 +619,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                           key={`skipped-${batch.batchId}-${index}`}
                           batch={batch}
                           onCancel={cancelOptimization}
-                          onPause={pauseOptimization}
-                          onResume={resumeOptimization}
+                          onRetry={retryOptimization}
+                          statusFilter={['skipped']}
                         />
                       ))
                     )}
@@ -634,8 +639,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                           key={`failed-${batch.batchId}-${index}`}
                           batch={batch}
                           onCancel={cancelOptimization}
-                          onPause={pauseOptimization}
-                          onResume={resumeOptimization}
+                          onRetry={retryOptimization}
+                          statusFilter={['failed']}
                         />
                       ))
                     )}

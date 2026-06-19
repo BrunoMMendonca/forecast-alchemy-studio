@@ -1,0 +1,288 @@
+import React from 'react';
+import { Database, Package, Plus, Sigma, Trash2 } from 'lucide-react';
+import { Button } from '../../ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card';
+import { Input } from '../../ui/input';
+import { Label } from '../../ui/label';
+import { Switch } from '../../ui/switch';
+import {
+  DATASET_UPLOAD_STYLES,
+  DIVISION_UPLOAD_STYLES,
+  getDivisionUploadStyle,
+  getSalesZoneUploadStyle,
+  getOrganizationUploadConfig,
+} from '../../../config/datasetUploadStyle';
+import { ProductLifecycleStep } from './ProductLifecycleStep';
+
+interface ProductDataConfigurationStepProps {
+  orgStructure: any;
+  setOrgStructure: (updates: any) => void;
+}
+
+export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStepProps> = ({
+  orgStructure,
+  setOrgStructure,
+}) => {
+  const aggregatableFields = Array.isArray(orgStructure.aggregatableFields)
+    ? orgStructure.aggregatableFields
+    : [{
+        id: 'brand',
+        name: 'Brand',
+        datasetColumn: orgStructure.brandField || 'Brand',
+      }];
+
+  const updateFields = (fields: typeof aggregatableFields) => {
+    const normalized = fields.map((field: any) => ({
+      ...field,
+      name: String(field.name || ''),
+      datasetColumn: String(field.datasetColumn || ''),
+    }));
+    const brand = normalized.find(
+      (field: any) => field.name.trim().toLowerCase() === 'brand'
+    );
+    setOrgStructure({
+      aggregatableFields: normalized,
+      // Compatibility for installations that still read the old setting.
+      brandField: brand?.datasetColumn || '',
+    });
+  };
+
+  const addField = () => {
+    updateFields([
+      ...aggregatableFields,
+      {
+        id: globalThis.crypto?.randomUUID?.() || `field-${Date.now()}`,
+        name: '',
+        datasetColumn: '',
+      },
+    ]);
+  };
+  const reservedFieldNames = new Set([
+    'material code',
+    'description',
+    'date',
+    'sales',
+    'division',
+    'cluster',
+    'sales zone',
+    'product lifecycle',
+    'lifecycle phase',
+  ]);
+  const divisionUploadStyle = getDivisionUploadStyle(orgStructure);
+  const salesZoneUploadStyle = getSalesZoneUploadStyle(orgStructure);
+  const updateUploadStyles = (
+    divisionStyle: 'combined' | 'separate',
+    salesZoneStyle: 'combined' | 'separate'
+  ) => setOrgStructure(getOrganizationUploadConfig({ divisionStyle, salesZoneStyle }));
+
+  return (
+  <div className="mx-auto max-w-4xl">
+    <Card className="border-0 shadow-lg">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-3">
+          <Database className="h-6 w-6 text-blue-600" />
+          Product and data configuration
+        </CardTitle>
+        <p className="text-sm text-gray-600">
+          Configure how division and sales-zone data is supplied and which product fields should be retained.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <div className="space-y-3">
+          <Label className="text-base font-medium">Division upload style</Label>
+          <label className="flex items-start gap-3 rounded-lg border p-4">
+            <input
+              type="radio"
+              name="divisionUploadStyle"
+              checked={divisionUploadStyle === 'combined'}
+              onChange={() => updateUploadStyles('combined', salesZoneUploadStyle)}
+            />
+            <span>
+              <span className="block font-medium">{DIVISION_UPLOAD_STYLES.combined.label}</span>
+              <span className="text-sm text-gray-500">
+                {DIVISION_UPLOAD_STYLES.combined.description}
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-3 rounded-lg border p-4">
+            <input
+              type="radio"
+              name="divisionUploadStyle"
+              checked={divisionUploadStyle === 'separate'}
+              onChange={() => updateUploadStyles('separate', salesZoneUploadStyle)}
+            />
+            <span>
+              <span className="block font-medium">{DIVISION_UPLOAD_STYLES.separate.label}</span>
+              <span className="text-sm text-gray-500">
+                {DIVISION_UPLOAD_STYLES.separate.description}
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <div className="space-y-3">
+          <Label className="text-base font-medium">Sales-zone upload style</Label>
+          {(['combined', 'separate'] as const).map(style => (
+            <label key={style} className="flex items-start gap-3 rounded-lg border p-4">
+              <input
+                type="radio"
+                name="salesZoneUploadStyle"
+                checked={salesZoneUploadStyle === style}
+                onChange={() => updateUploadStyles(divisionUploadStyle, style)}
+              />
+              <span>
+                <span className="block font-medium">{DATASET_UPLOAD_STYLES[style].label}</span>
+                <span className="text-sm text-gray-500">
+                  {DATASET_UPLOAD_STYLES[style].description}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <Label className="flex items-center gap-2 text-base font-medium">
+                <Sigma className="h-4 w-4 text-blue-600" />
+                Aggregatable product fields
+              </Label>
+              <p className="mt-1 text-xs text-gray-500">
+                Retain fields such as Brand, Subbrand, Category, or Color so users can
+                filter and aggregate forecasts by them later.
+              </p>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={addField}>
+              <Plus className="mr-2 h-4 w-4" />
+              Add field
+            </Button>
+          </div>
+
+          {aggregatableFields.length === 0 ? (
+            <div className="rounded-lg border border-dashed p-5 text-center text-sm text-gray-500">
+              No aggregatable fields configured. They can still be selected with ∑ during CSV mapping.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="grid grid-cols-[1fr_1fr_2.5rem] gap-2 px-1 text-xs font-medium text-gray-500">
+                <span>Field name</span>
+                <span>Expected CSV column</span>
+                <span />
+              </div>
+              {aggregatableFields.map((field: any, index: number) => (
+                (() => {
+                  const normalizedName = String(field.name || '').trim().toLowerCase();
+                  const normalizedColumn = String(field.datasetColumn || '').trim().toLowerCase();
+                  const duplicateName = normalizedName && aggregatableFields.some(
+                    (candidate: any, candidateIndex: number) =>
+                      candidateIndex !== index
+                      && String(candidate.name || '').trim().toLowerCase() === normalizedName
+                  );
+                  const duplicateColumn = normalizedColumn && aggregatableFields.some(
+                    (candidate: any, candidateIndex: number) =>
+                      candidateIndex !== index
+                      && String(candidate.datasetColumn || '').trim().toLowerCase() === normalizedColumn
+                  );
+                  const validationMessage = reservedFieldNames.has(normalizedName)
+                    ? 'This name is reserved for a required CSV role.'
+                    : duplicateName
+                      ? 'Field names must be unique.'
+                      : duplicateColumn
+                        ? 'Expected CSV columns must be unique.'
+                        : null;
+                  return (
+                <div
+                  key={field.id || index}
+                  className="rounded-lg border p-2"
+                >
+                  <div className="grid grid-cols-[1fr_1fr_2.5rem] items-center gap-2">
+                  <Input
+                    aria-label={`Aggregatable field ${index + 1} name`}
+                    value={field.name}
+                    onChange={event => updateFields(
+                      aggregatableFields.map((item: any, itemIndex: number) =>
+                        itemIndex === index ? { ...item, name: event.target.value } : item
+                      )
+                    )}
+                    placeholder="e.g. Brand"
+                  />
+                  <Input
+                    aria-label={`Aggregatable field ${index + 1} CSV column`}
+                    value={field.datasetColumn}
+                    onChange={event => updateFields(
+                      aggregatableFields.map((item: any, itemIndex: number) =>
+                        itemIndex === index
+                          ? { ...item, datasetColumn: event.target.value }
+                          : item
+                      )
+                    )}
+                    placeholder={field.name || 'CSV column'}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove ${field.name || 'aggregatable field'}`}
+                    onClick={() => updateFields(
+                      aggregatableFields.filter((_: any, itemIndex: number) => itemIndex !== index)
+                    )}
+                  >
+                    <Trash2 className="h-4 w-4 text-red-500" />
+                  </Button>
+                  </div>
+                  {validationMessage && (
+                    <p className="mt-1 text-xs text-red-600">{validationMessage}</p>
+                  )}
+                </div>
+                  );
+                })()
+              ))}
+            </div>
+          )}
+          <p className="text-xs text-gray-500">
+            The expected column is a default suggestion. During mapping, users can assign
+            any CSV column to one of these fields using the ∑ option.
+          </p>
+        </div>
+
+        <div className="flex items-center justify-between rounded-lg border p-4">
+          <div className="flex items-start gap-3">
+            <Package className="mt-0.5 h-5 w-5 text-blue-600" />
+            <div>
+              <Label>Product lifecycle tracking</Label>
+              <p className="text-xs text-gray-500">Track launch, stable, and end-of-life product states.</p>
+            </div>
+          </div>
+          <Switch
+            checked={Boolean(orgStructure.enableLifecycleTracking)}
+            onCheckedChange={checked => setOrgStructure({ enableLifecycleTracking: checked })}
+          />
+        </div>
+        {orgStructure.enableLifecycleTracking && (
+          <div className="space-y-4 rounded-lg border border-blue-100 bg-blue-50/40 p-4">
+            <div className="space-y-2">
+              <Label htmlFor="lifecycle-column">Expected lifecycle CSV column</Label>
+              <Input
+                id="lifecycle-column"
+                value={orgStructure.lifecycleField?.datasetColumn || 'Lifecycle Phase'}
+                onChange={event => setOrgStructure({
+                  lifecycleField: { datasetColumn: event.target.value },
+                })}
+                placeholder="Lifecycle Phase"
+              />
+              <p className="text-xs text-gray-500">
+                This column is mapped as a specialized ∑ product attribute with canonical lifecycle states.
+              </p>
+            </div>
+            <ProductLifecycleStep
+              orgStructure={orgStructure}
+              safeSetOrgStructure={setOrgStructure}
+              embedded
+            />
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  </div>
+  );
+};

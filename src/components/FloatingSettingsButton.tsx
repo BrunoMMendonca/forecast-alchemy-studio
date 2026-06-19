@@ -34,6 +34,7 @@ interface FloatingSettingsButtonProps {
   accuracyWeight: number;
   currentDataset?: {
     datasetId?: number;
+    cycleId?: number;
     filename?: string;
     name?: string;
   } | null;
@@ -151,12 +152,17 @@ export const FloatingSettingsButton: React.FC<FloatingSettingsButtonProps> = (pr
                         Roles: {user.roles.map((role: any) => role.role_type.replace('_', ' ').toUpperCase()).join(', ')}
                       </p>
                     )}
+                    {user?.is_super_admin && (
+                      <p className="text-xs font-semibold text-purple-600">
+                        Unrestricted test admin
+                      </p>
+                    )}
                   </div>
                 </div>
                 {/* Admin-only options */}
-                {user?.roles && user.roles.length > 0 && user.roles.some((role: any) => 
+                {(user?.is_super_admin || (user?.roles && user.roles.length > 0 && user.roles.some((role: any) =>
                   role.role_type === 'company_admin' || role.role_type === 'division_admin'
-                ) && (
+                ))) && (
                   <div className="border-t pt-4">
                     <h4 className="font-semibold text-gray-900 mb-3">Administrative Options</h4>
                     <div className="space-y-2">

@@ -17,12 +17,12 @@ export interface ModelConfig {
   displayName?: string;
   description: string;
   enabled: boolean;
-  parameters: Record<string, number>;
-  manualParameters: Record<string, number>;
-  gridParameters?: Record<string, number>;
-  aiParameters?: Record<string, number>;
+  parameters: Record<string, any>;
+  manualParameters: Record<string, any>;
+  gridParameters?: Record<string, any>;
+  aiParameters?: Record<string, any>;
   bestSource?: 'grid' | 'ai';
-  defaultParameters?: Record<string, number>;
+  defaultParameters?: Record<string, any>;
   optimizationConfidence?: number;
   optimizationReasoning?: string;
   optimizationFactors?: {
@@ -116,6 +116,15 @@ export interface ForecastState {
 export interface CsvUploadResult {
   success: boolean;
   datasetId?: number;
+  datasetName?: string;
+  workspaceStatus?: string;
+  divisionId?: number;
+  divisionName?: string;
+  salesZoneId?: number;
+  salesZoneName?: string;
+  datasetSourceId?: number;
+  versionNumber?: number;
+  resultsStale?: boolean;
   sourceFilePath?: string;   // Optional: actual file path for audit (e.g., uploads/file.csv)
   summary: {
     skuCount: number;

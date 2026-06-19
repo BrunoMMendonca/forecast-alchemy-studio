@@ -18,6 +18,7 @@ interface DataHandlerSetters {
   lastImportFileName?: string | null;
   lastImportTime?: string | null;
   processedDataInfo?: CsvUploadResult | null;
+  activeCycleId?: number;
   setSalesData?: (data: any[]) => void;
   setCleanedData?: (data: any[]) => void;
 }
@@ -32,13 +33,13 @@ export const useDataHandlers = ({
   lastImportFileName,
   lastImportTime,
   processedDataInfo,
+  activeCycleId,
 }: DataHandlerSetters) => {
   const { toast } = useToast();
   const { models } = useUnifiedState();
   const globalSettings = useGlobalSettings();
   const [batchId, setBatchId] = useState<string | null>(null);
 
-  const validationRatio = 0.2; // Match backend default
   const isDebug = process.env.NODE_ENV === 'development';
 
   // Move useMemo calls to top level of hook
@@ -65,6 +66,7 @@ export const useDataHandlers = ({
       skus,
       reason,
       datasetId,
+      cycleId,
       batchId,
       batchTimestamp,
     }: {
@@ -72,6 +74,7 @@ export const useDataHandlers = ({
       skus?: string[];
       reason: string;
       datasetId: number;
+      cycleId?: number;
       batchId?: string;
       batchTimestamp?: number;
     }) => {
@@ -83,11 +86,19 @@ export const useDataHandlers = ({
         });
         throw new Error('datasetId is required for job creation');
       }
+      if (!cycleId) {
+        toast({
+          title: 'Choose a forecast cycle',
+          description: 'Optimization jobs must belong to a weekly or monthly planning cycle.',
+          variant: 'destructive',
+        });
+        throw new Error('cycleId is required for job creation');
+      }
 
       let modelsToProcess = models.length > 0 ? models : [];
       if (!modelsToProcess.length) {
         try {
-          modelsToProcess = await fetchAvailableModels();
+          modelsToProcess = await fetchAvailableModels(seasonalPeriod);
         } catch (error) {
           console.error('Failed to fetch models:', error);
           toast({
@@ -99,53 +110,30 @@ export const useDataHandlers = ({
         }
       }
 
-    let requirements: Record<string, any> = {};
-    try {
-      const res = await fetch('/api/models/data-requirements');
-      requirements = await res.json();
-    } catch (err) {
-      requirements = {};
-    }
-
       if (isDebug) {
-        console.log('[createJobs] Called with:', JSON.stringify({ reason, datasetId, batchId, batchTimestamp }, null, 2));
+        console.log('[createJobs] Called with:', JSON.stringify({ reason, datasetId, cycleId, batchId, batchTimestamp }, null, 2));
       }
 
-    const eligibleModelsPerSKU: Record<string, string[]> = {};
-    let anyEligible = false;
+    const requestedModelsPerSKU: Record<string, string[]> = {};
       if (skus && skus.length > 0) {
         for (const sku of skus) {
-          const skuData = data?.filter((d) => String(d.sku || d['Material Code']) === sku) || [];
-          if (isDebug) {
-            console.log(`[createJobs] SKU: ${sku}, skuData.length:`, skuData.length, 'Sample:', skuData.slice(0, 2));
-          }
-          const eligible = modelsToProcess
-            .filter((m) => {
-              const req = requirements[m.id] || {};
-              const minTrain = Number(req.minObservations) || 0;
-          const requiredTotal = Math.ceil(minTrain / (1 - validationRatio));
-          const isEligible = skuData.length >= requiredTotal;
-              if (isDebug) {
-          console.log('[createJobs] Model', m.id, 'requirements:', req, 'minTrain:', minTrain, 'requiredTotal:', requiredTotal, 'isEligible:', isEligible);
-              }
-          return isEligible;
-            })
+          const requested = modelsToProcess
+            .filter((model) => model.enabled !== false)
             .map((m) => m.id);
-        if (eligible.length > 0) {
-          eligibleModelsPerSKU[sku] = eligible;
-          anyEligible = true;
+        if (requested.length > 0) {
+          requestedModelsPerSKU[sku] = requested;
         }
       }
     }
 
       if (isDebug) {
-    console.log('[createJobs] eligibleModelsPerSKU:', eligibleModelsPerSKU);
+    console.log('[createJobs] requestedModelsPerSKU:', requestedModelsPerSKU);
       }
 
-    if (!anyEligible) {
+    if (Object.keys(requestedModelsPerSKU).length === 0) {
       toast({
-          title: 'No Eligible Models',
-          description: 'No enabled models meet the data requirements for any SKU.',
+          title: 'No Models Selected',
+          description: 'Enable at least one model before starting optimization.',
           variant: 'destructive',
       });
       return;
@@ -155,13 +143,14 @@ export const useDataHandlers = ({
 
     let totalJobsCreated = 0;
       let totalJobsMerged = 0;
+      let totalJobsSkipped = 0;
       const errors: string[] = [];
       const optimizationIds: string[] = [];
     
     for (const method of methodsToRun) {
-      for (const sku of Object.keys(eligibleModelsPerSKU)) {
-        const eligibleModels = eligibleModelsPerSKU[sku];
-        for (const modelId of eligibleModels) {
+      for (const sku of Object.keys(requestedModelsPerSKU)) {
+        const requestedModels = requestedModelsPerSKU[sku];
+        for (const modelId of requestedModels) {
             const optimizationHash = generateOptimizationHash(sku, modelId, method, `dataset_${datasetId}`, { seasonalPeriod }, metricWeights);
         const payload = { 
           skus: [sku], 
@@ -172,6 +161,7 @@ export const useDataHandlers = ({
               metricWeights,
               batchTimestamp,
               datasetId,
+              cycleId,
               data,
               reason,
             };
@@ -181,9 +171,13 @@ export const useDataHandlers = ({
             }
           
       try {
+        const sessionToken = localStorage.getItem('sessionToken');
         const response = await fetch('/api/jobs', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {})
+          },
             body: JSON.stringify(payload),
         });
         if (!response.ok) {
@@ -193,6 +187,7 @@ export const useDataHandlers = ({
         const result = await response.json();
         totalJobsCreated += result.jobsCreated || 0;
               totalJobsMerged += result.jobsMerged || 0;
+              totalJobsSkipped += result.jobsSkipped || 0;
         const newOptimizationId = result.optimizationId || (result.jobs && result.jobs[0]?.optimizationId);
               if (newOptimizationId) optimizationIds.push(newOptimizationId);
       } catch (error: any) {
@@ -221,6 +216,14 @@ export const useDataHandlers = ({
       toast({
           title: 'Jobs Merged',
           description: `${totalJobsMerged} optimization job(s) were merged because they already exist or are in progress.`,
+          variant: 'default',
+      });
+    }
+
+      if (totalJobsSkipped > 0) {
+      toast({
+          title: 'Some optimizations were skipped',
+          description: `${totalJobsSkipped} model/SKU combination(s) did not meet model requirements. Open the queue's Skipped tab for the exact reason.`,
           variant: 'default',
       });
     }
@@ -274,11 +277,20 @@ export const useDataHandlers = ({
       let data = undefined;
       if (result.datasetId) {
         try {
-          const response = await fetch(`/api/load-processed-data?datasetId=${result.datasetId}`);
+          const sessionToken = localStorage.getItem('sessionToken');
+          const response = await fetch(
+            `/api/load-processed-data?datasetId=${result.datasetId}`,
+            {
+              headers: sessionToken
+                ? { Authorization: `Bearer ${sessionToken}` }
+                : {},
+            }
+          );
           if (response.ok) {
             data = (await response.json()).data;
           } else {
-            throw new Error('Failed to load data from database');
+            const error = await response.json().catch(() => ({}));
+            throw new Error(error.error || `Failed to load data from database (${response.status})`);
           }
         } catch (err) {
           toast({
@@ -301,12 +313,20 @@ export const useDataHandlers = ({
         if (isDebug) {
           console.log('[createAllJobs] Submitting SKUs from processed file to create optimization jobs...');
         }
-        await createJobs({ skus: result.skuList, data, reason: 'dataset_upload', datasetId: result.datasetId, batchId: useBatchId, batchTimestamp });
+        await createJobs({
+          skus: result.skuList,
+          data,
+          reason: 'manual_trigger',
+          datasetId: result.datasetId,
+          cycleId: activeCycleId,
+          batchId: useBatchId,
+          batchTimestamp
+        });
     } catch (error) {
         console.error('[createAllJobs] Error during job creation process:', error);
     }
     },
-    [createJobs, toast, isDebug]
+    [activeCycleId, createJobs, toast, isDebug]
   );
 
   const handleDataUpload = useCallback(
@@ -327,85 +347,55 @@ export const useDataHandlers = ({
 
   const handleImportDataCleaning = useCallback(
     async (importedSKUs: string[], datasetId?: number, data?: any[]) => {
-      if (isDebug) {
-    console.log('handleImportDataCleaning called with:', importedSKUs, 'datasetId:', datasetId);
-      }
       const validSKUs = importedSKUs.filter((sku) => !!sku && typeof sku === 'string');
-    
-    if (validSKUs.length > 0 && processedDataInfo?.datasetId) {
-        const validSKUsData = Array.isArray(data) ? data.filter((d) => validSKUs.includes(String(d.sku || d['Material Code']))) : [];
-      
-      if (validSKUsData.length > 0) {
-        const batchTimestamp = Date.now();
-        const useBatchId = `${uuidv4()}-${batchTimestamp}`;
-          await createJobs({
-            skus: validSKUs,
-            data: validSKUsData,
-            reason: 'csv_upload_data_cleaning',
-            datasetId: processedDataInfo.datasetId,
-            batchId: useBatchId,
-            batchTimestamp,
-          });
-      }
-    }
+      const canonicalDatasetId = processedDataInfo?.datasetId || datasetId;
+      if (!canonicalDatasetId || validSKUs.length === 0) return;
+      const token = localStorage.getItem('sessionToken');
+      await fetch(`/api/datasets/${canonicalDatasetId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          workspace: {
+            status: 'stale',
+            resultsStale: true,
+            staleReason: 'cleaning_import',
+            changedSkus: validSKUs,
+          },
+        }),
+      });
+      toast({
+        title: 'Cleaning data updated',
+        description: 'Existing results are stale. Run optimization when you are ready.',
+      });
     },
-    [createJobs, processedDataInfo, isDebug]
+    [processedDataInfo, toast]
   );
 
   const handleManualEditDataCleaning = useCallback(
     async (sku: string, datasetId?: number, data?: any[]) => {
-      if (!processedDataInfo?.datasetId) {
-        console.error('[handleManualEditDataCleaning] No canonical datasetId available from processedDataInfo');
-        return;
-      }
-
-      let skuData: any[] = [];
-      
-      // If data is provided, filter it for the specific SKU
-      if (Array.isArray(data)) {
-        skuData = data.filter((d) => String(d.sku || d['Material Code']) === sku);
-      }
-      
-      // If no data provided or no data found for SKU, try to load from database
-      if (skuData.length === 0 && processedDataInfo?.datasetId) {
-        try {
-          if (isDebug) {
-            console.log(`[handleManualEditDataCleaning] Loading data for SKU ${sku} from database dataset ${processedDataInfo.datasetId}`);
-          }
-          const response = await fetch(`/api/load-processed-data?datasetId=${processedDataInfo.datasetId}&sku=${encodeURIComponent(sku)}`);
-          if (response.ok) {
-            const result = await response.json();
-            skuData = result.data || [];
-            if (isDebug) {
-              console.log(`[handleManualEditDataCleaning] Loaded ${skuData.length} records for SKU ${sku}`);
-            }
-          } else {
-            console.warn(`[handleManualEditDataCleaning] Failed to load data for SKU ${sku} from database`);
-          }
-        } catch (err) {
-          console.error(`[handleManualEditDataCleaning] Error loading data for SKU ${sku}:`, err);
-        }
-      }
-
-      if (skuData.length >= 10) {
-      const batchTimestamp = Date.now();
-      const useBatchId = `${uuidv4()}-${batchTimestamp}`;
-        if (isDebug) {
-          console.log(`[handleManualEditDataCleaning] Creating optimization job for SKU ${sku} with ${skuData.length} data points`);
-        }
-        await createJobs({
-          skus: [sku],
-          data: skuData,
-          reason: 'manual_edit_data_cleaning',
-          datasetId: processedDataInfo.datasetId,
-          batchId: useBatchId,
-          batchTimestamp,
-        });
-      } else {
-        console.warn(`[handleManualEditDataCleaning] Insufficient data for SKU ${sku}: ${skuData.length} records (minimum 10 required)`);
-    }
+      const canonicalDatasetId = processedDataInfo?.datasetId || datasetId;
+      if (!canonicalDatasetId || !sku) return;
+      const token = localStorage.getItem('sessionToken');
+      await fetch(`/api/datasets/${canonicalDatasetId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          workspace: {
+            status: 'stale',
+            resultsStale: true,
+            staleReason: 'cleaning_edit',
+            changedSkus: [sku],
+          },
+        }),
+      });
     },
-    [createJobs, processedDataInfo, isDebug]
+    [processedDataInfo]
   );
 
   const handleDataReady = useCallback(

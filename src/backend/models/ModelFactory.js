@@ -1,13 +1,9 @@
-import { SimpleExponentialSmoothing } from './SimpleExponentialSmoothing.js';
-import { HoltLinearTrend } from './HoltLinearTrend.js';
-import { MovingAverage } from './MovingAverage.js';
-import { HoltWinters } from './HoltWinters.js';
-import { LinearTrend } from './LinearTrend.js';
-import { SeasonalNaive } from './SeasonalNaive.js';
-import { SeasonalMovingAverage } from './SeasonalMovingAverage.js';
-import { ARIMAModel } from './ARIMA.js';
-import { SARIMAModel } from './SARIMA.js';
 import { pgPool } from '../db.js';
+import {
+  getEngineModelId,
+  getModelDefinitions,
+  getMinimumTrainingObservations
+} from './registry.js';
 
 // Helper function to get seasonal periods from frequency
 function getSeasonalPeriodsFromFrequency(frequency) {
@@ -65,62 +61,63 @@ export class ModelFactory {
 
   // Dynamically register all models
   registerAllModels() {
-    const allModels = [
-      SimpleExponentialSmoothing,
-      HoltLinearTrend,
-      MovingAverage,
-      HoltWinters,
-      LinearTrend,
-      SeasonalNaive,
-      SeasonalMovingAverage,
-      ARIMAModel,
-      SARIMAModel
-    ];
-    for (const ModelClass of allModels) {
-      if (ModelClass.metadata && ModelClass.metadata.id) {
-        this.models.set(ModelClass.metadata.id, ModelClass);
-        this.metadata.set(ModelClass.metadata.id, ModelClass.metadata);
-      }
+    for (const definition of getModelDefinitions()) {
+      const { ModelClass, engineId } = definition;
+      this.models.set(engineId, ModelClass);
+      this.metadata.set(engineId, ModelClass.metadata);
     }
   }
 
   // Create a model instance with automatic seasonal period handling
   async createModel(modelType, parameters = {}, seasonalPeriod = null) {
-    const ModelClass = this.models.get(modelType);
+    const engineModelId = getEngineModelId(modelType) || modelType;
+    const ModelClass = this.models.get(engineModelId);
     if (!ModelClass) {
       throw new Error(`Unknown model type: ${modelType}`);
     }
-    const modelInfo = this.metadata.get(modelType);
+    const issues = this.validateParameterRanges(engineModelId, parameters);
+    if (issues.length > 0) {
+      throw new Error(`Parameter validation failed for ${modelType}: ${issues.join('; ')}`);
+    }
+    const modelInfo = this.metadata.get(engineModelId);
     if (modelInfo && modelInfo.isSeasonal) {
       if (!seasonalPeriod) throw new Error('seasonalPeriod is required for seasonal models');
-      if (modelType === 'sarima') {
-        return new SARIMAModel(parameters, seasonalPeriod);
-      } else {
-        return new ModelClass(parameters, seasonalPeriod);
-      }
+      const model = new ModelClass(parameters, seasonalPeriod);
+      model.modelContext = { seasonalPeriod };
+      return model;
     } else {
-      return new ModelClass(parameters);
+      const model = new ModelClass(parameters);
+      model.modelContext = { seasonalPeriod: seasonalPeriod || null };
+      return model;
     }
+  }
+
+  deserializeModel(modelType, artifact) {
+    const engineModelId = getEngineModelId(modelType) || modelType;
+    const ModelClass = this.models.get(engineModelId);
+    if (!ModelClass || typeof ModelClass.deserialize !== 'function') {
+      throw new Error(`Model ${modelType} does not support artifact deserialization.`);
+    }
+    return ModelClass.deserialize(artifact);
   }
 
   // Synchronous version for cases where async is not available
   createModelSync(modelType, parameters = {}, seasonalPeriod = 12) {
-    const ModelClass = this.models.get(modelType);
+    const engineModelId = getEngineModelId(modelType) || modelType;
+    const ModelClass = this.models.get(engineModelId);
     
     if (!ModelClass) {
       throw new Error(`Unknown model type: ${modelType}`);
     }
+    const issues = this.validateParameterRanges(engineModelId, parameters);
+    if (issues.length > 0) {
+      throw new Error(`Parameter validation failed for ${modelType}: ${issues.join('; ')}`);
+    }
     
     // Check if this is a seasonal model
-    const modelInfo = this.metadata.get(modelType);
+    const modelInfo = this.metadata.get(engineModelId);
     if (modelInfo && modelInfo.isSeasonal) {
-      // For seasonal models, use provided seasonal period or default
-      if (modelType === 'sarima') {
-        return new SARIMAModel(parameters, seasonalPeriod);
-      } else {
-        // For other seasonal models (HoltWinters, SeasonalNaive, SeasonalMovingAverage)
-        return new ModelClass(parameters, seasonalPeriod);
-      }
+      return new ModelClass(parameters, seasonalPeriod);
     } else {
       // For non-seasonal models, create normally
       return new ModelClass(parameters);
@@ -134,12 +131,12 @@ export class ModelFactory {
 
   // Get model information
   getModelInfo(modelType) {
-    return this.metadata.get(modelType) || null;
+    return this.metadata.get(getEngineModelId(modelType) || modelType) || null;
   }
 
   // Get model class
   getModelClass(modelType) {
-    return this.models.get(modelType) || null;
+    return this.models.get(getEngineModelId(modelType) || modelType) || null;
   }
 
   // Get all model information
@@ -149,14 +146,15 @@ export class ModelFactory {
 
   // Validate model parameters
   validateParameters(modelType, parameters) {
-    const ModelClass = this.models.get(modelType);
+    const engineModelId = getEngineModelId(modelType) || modelType;
+    const ModelClass = this.models.get(engineModelId);
     
     if (!ModelClass) {
       throw new Error(`Unknown model type: ${modelType}`);
     }
     
     // Validate parameter ranges before creating model
-    const issues = this.validateParameterRanges(modelType, parameters);
+    const issues = this.validateParameterRanges(engineModelId, parameters);
     
     if (issues.length > 0) {
       const errorMessage = `Parameter validation failed for ${modelType}:\n${issues.join('\n')}`;
@@ -233,8 +231,8 @@ export class ModelFactory {
           }
           
           if (paramName === 'window') {
-            if (value < 2) {
-              issues.push(`${paramName} (${range.description}): Value ${value} must be at least 2`);
+            if (value < 2 || !Number.isInteger(value)) {
+              issues.push(`${paramName} (${range.description}): Value ${value} must be an integer of at least 2`);
             }
           }
           
@@ -253,58 +251,50 @@ export class ModelFactory {
       }
     }
 
+    const modelClass = this.models.get(modelType);
+    for (const parameter of modelClass?.metadata?.parameters || []) {
+      if (parameters[parameter.name] === undefined) continue;
+      const value = parameters[parameter.name];
+      if (parameter.type === 'number') {
+        if (!Number.isFinite(Number(value))) {
+          issues.push(`${parameter.name}: must be a finite number`);
+          continue;
+        }
+        if (parameter.min !== undefined && Number(value) < parameter.min) {
+          issues.push(`${parameter.name}: must be at least ${parameter.min}`);
+        }
+        if (parameter.max !== undefined && Number(value) > parameter.max) {
+          issues.push(`${parameter.name}: must be at most ${parameter.max}`);
+        }
+      }
+      if (
+        parameter.type === 'select'
+        && Array.isArray(parameter.options)
+        && !parameter.options.some(option => (option.value ?? option) === value)
+      ) {
+        issues.push(`${parameter.name}: unsupported option "${value}"`);
+      }
+    }
+
     return issues;
   }
 
   // Get minimum data requirements for each model type
   getModelDataRequirements(seasonalPeriod = 12) {
-    return {
-      'simple-exponential-smoothing': {
-        minObservations: 2,
-        description: 'Requires at least 2 observations for basic smoothing',
-        isSeasonal: false
-      },
-      'holt-linear-trend': {
-        minObservations: 2,
-        description: 'Requires at least 2 observations to establish trend',
-        isSeasonal: false
-      },
-      'linear-trend': {
-        minObservations: 2,
-        description: 'Requires at least 2 observations for linear regression',
-        isSeasonal: false
-      },
-      'moving-average': {
-        minObservations: 2,
-        description: 'Requires at least 2 observations for averaging',
-        isSeasonal: false
-      },
-      'holt-winters': {
-        minObservations: seasonalPeriod * 2,
-        description: `Requires at least ${seasonalPeriod * 2} observations (2 full seasons) for seasonal patterns`,
-        isSeasonal: true
-      },
-      'seasonal-naive': {
-        minObservations: seasonalPeriod,
-        description: `Requires at least ${seasonalPeriod} observations (1 full season) for seasonal patterns`,
-        isSeasonal: true
-      },
-      'seasonal-moving-average': {
-        minObservations: seasonalPeriod,
-        description: `Requires at least ${seasonalPeriod} observations (1 full season) for seasonal patterns`,
-        isSeasonal: true
-      },
-      'arima': {
-        minObservations: 10,
-        description: 'Requires at least 10 observations for ARIMA parameter estimation',
-        isSeasonal: false
-      },
-      'sarima': {
-        minObservations: seasonalPeriod * 2,
-        description: `Requires at least ${seasonalPeriod * 2} observations (2 full seasons) for SARIMA seasonal components`,
-        isSeasonal: true
-      }
-    };
+    return Object.fromEntries(getModelDefinitions().flatMap(definition => {
+      const minObservations = getMinimumTrainingObservations(definition.id, seasonalPeriod);
+      const requirement = {
+        minObservations,
+        description: definition.ModelClass.metadata?.isSeasonal
+          ? `Requires at least ${minObservations} training observations for seasonal period ${seasonalPeriod}`
+          : `Requires at least ${minObservations} training observations`,
+        isSeasonal: Boolean(definition.ModelClass.metadata?.isSeasonal)
+      };
+      return [
+        [definition.id, requirement],
+        [definition.engineId, requirement]
+      ];
+    }));
   }
 
   // Check if a model is compatible with the given data
@@ -322,4 +312,4 @@ export class ModelFactory {
 }
 
 // Export singleton instance
-export const modelFactory = new ModelFactory(); 
+export const modelFactory = new ModelFactory();

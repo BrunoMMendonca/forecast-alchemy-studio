@@ -82,7 +82,13 @@ export function useBestResultsMapping(
       
       for (const optimizationId of optimizationIds) {
         try {
-          const response = await fetch(`/api/forecast/optimization/${optimizationId}?sku=${sku}&datasetId=${datasetId}`);
+          const token = localStorage.getItem('sessionToken');
+          const response = await fetch(
+            `/api/forecast/optimization/${optimizationId}?sku=${sku}&datasetId=${datasetId}`,
+            {
+              headers: token ? { Authorization: `Bearer ${token}` } : {}
+            }
+          );
           
           if (!response.ok) {
             if (response.status === 404) {
@@ -165,7 +171,10 @@ export function useBestResultsMapping(
       if (selectedSKU) {
         params.append('sku', selectedSKU);
       }
-      const response = await fetch(`/api/jobs/best-results-per-model?${params.toString()}`);
+      const token = localStorage.getItem('sessionToken');
+      const response = await fetch(`/api/jobs/best-results-per-model?${params.toString()}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
       if (!response.ok) {
         if (response.status === 404) {
           // Silently handle 404 (no results yet), but do NOT clear bestResults

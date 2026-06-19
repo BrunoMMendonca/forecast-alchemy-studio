@@ -56,6 +56,12 @@ export class HoltWinters extends BaseModel {
       }
       return d;
     });
+    if (!values.every(value => Number.isFinite(Number(value)))) {
+      throw new Error('Holt-Winters requires finite numeric observations.');
+    }
+    if (this.type === 'multiplicative' && values.some(value => Number(value) <= 0)) {
+      throw new Error('Multiplicative Holt-Winters requires strictly positive observations.');
+    }
     
     this._initialize(values);
     

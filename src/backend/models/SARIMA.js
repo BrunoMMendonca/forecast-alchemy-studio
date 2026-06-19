@@ -166,8 +166,9 @@ export class SARIMAModel extends BaseModel {
       throw new Error('Model must be trained before validation');
     }
 
+    let values = [];
     try {
-      const values = testData.map(d => {
+      values = testData.map(d => {
         if (typeof d === 'object') {
           // Use column mapping if available, otherwise fallback to legacy logic
           return this.getColumnValue(d, 'Sales', 'Sales') ?? 

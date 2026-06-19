@@ -16,6 +16,7 @@ interface ModelCardProps {
   selectedSKU: string;
   filePath: string;
   uuid: string;
+  cycleZoneId?: number;
   data: SalesData[];
   onToggle: (modelId: string) => void;
   onUpdateParameter: (modelId: string, paramName: string, value: any) => void;
@@ -33,6 +34,7 @@ export const ModelCard: React.FC<ModelCardProps> = ({
   selectedSKU,
   filePath,
   uuid,
+  cycleZoneId,
   data,
   onToggle,
   onUpdateParameter,
@@ -178,6 +180,7 @@ export const ModelCard: React.FC<ModelCardProps> = ({
             aiForecastModelOptimizationEnabled={aiForecastModelOptimizationEnabled}
           filePath={filePath}
           uuid={uuid}
+          cycleZoneId={cycleZoneId}
         />
       </div>
     </div>

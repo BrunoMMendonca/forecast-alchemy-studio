@@ -31,6 +31,7 @@ interface SopCycleConfig {
   id?: number;
   companyId: number;
   divisionId?: number;
+  divisionName?: string;
   frequency: 'weekly' | 'monthly' | 'quarterly' | 'yearly';
   dayType: 'regular' | 'working';
   startDay: number;
@@ -41,6 +42,10 @@ interface SopCycleConfig {
   autoGenerate: boolean;
   generateFromDate: string;
   generateCount: number;
+  workingDaysSettings: {
+    startDate: { useWorkingDays: boolean };
+    cutOffPeriod: { useWorkingDays: boolean; enabled?: boolean };
+  };
   workingDaysConfig?: {
     monday: boolean;
     tuesday: boolean;
@@ -51,7 +56,6 @@ interface SopCycleConfig {
     sunday: boolean;
     holidays?: string[];
   };
-  divisionName?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -159,13 +163,26 @@ interface SetupWizardState {
   orgStructure: {
     hasMultipleDivisions: boolean;
     hasMultipleClusters: boolean;
+    hasMultipleSalesZones?: boolean;
+    aggregatableFields?: Array<{
+      id: string;
+      name: string;
+      datasetColumn: string;
+    }>;
+    /** @deprecated Kept while older saved setup records are migrated. */
+    brandField?: string;
     enableLifecycleTracking: boolean;
+    lifecycleField?: {
+      datasetColumn: string;
+    };
     lifecycleMappings: Array<{
       id: string;
       value: string;
       phase: 'launch' | 'stable' | 'end-of-life';
       isCustom?: boolean;
     }>;
+    divisionUploadStyle?: 'combined' | 'separate';
+    salesZoneUploadStyle?: 'combined' | 'separate';
     importLevel: 'company' | 'division' | null;
     csvUploadType: 'perCompany' | 'perDivision' | null;
     divisionCsvType: 'withDivisionColumn' | 'withoutDivisionColumn' | null;
@@ -198,6 +215,8 @@ interface SetupWizardState {
       region: string;
       fieldMapping: string;
       divisionName?: string;
+      divisionIds?: number[];
+      divisionNames?: string[];
       isExisting?: boolean;
       id?: number;
       sourceFile?: string;
@@ -303,7 +322,7 @@ interface SetupWizardState {
     divisionId?: number;
     workingDaysSettings: {
       startDate: { useWorkingDays: boolean };
-      cutOffPeriod: { useWorkingDays: boolean };
+      cutOffPeriod: { useWorkingDays: boolean; enabled?: boolean };
     };
     workingDaysConfig?: {
       monday: boolean;
@@ -375,6 +394,8 @@ interface SetupWizardState {
   createFieldDefinitions: () => Promise<{ success: boolean; error?: string }>;
   createFieldMappings: () => Promise<{ success: boolean; error?: string }>;
   getFieldDefinitionId: (fieldName: string) => number | null;
+  completeSetup: () => Promise<{ success: boolean; error?: string; summary?: any }>;
+  saveSetupDraft: () => Promise<{ success: boolean; error?: string }>;
   
   // Multiple CSV import actions
   initializeMultipleCsvImport: (remainingDivisions?: string[]) => void;
@@ -453,6 +474,9 @@ interface SetupWizardState {
 
 // Helper function to get session token
 const getSessionToken = () => localStorage.getItem('sessionToken');
+const stateDefaultAggregatableFields = [
+  { id: 'brand', name: 'Brand', datasetColumn: 'Brand' },
+];
 
 // EXACT SAME IMPLEMENTATION AS ORIGINAL - but with new architecture behind the scenes
 export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
@@ -476,8 +500,16 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
   orgStructure: {
     hasMultipleDivisions: false,
     hasMultipleClusters: false,
+    hasMultipleSalesZones: false,
+    aggregatableFields: stateDefaultAggregatableFields,
+    brandField: 'Brand',
     enableLifecycleTracking: false,
+    lifecycleField: {
+      datasetColumn: 'Lifecycle Phase',
+    },
     lifecycleMappings: [],
+    divisionUploadStyle: 'combined',
+    salesZoneUploadStyle: 'combined',
     importLevel: 'company',
     csvUploadType: null,
     divisionCsvType: null,
@@ -1238,7 +1270,30 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
 
       if (response.ok) {
         const divisionsData = await response.json();
-        set({ divisions: divisionsData });
+        const canonicalPendingDivisions = divisionsData.map((division: Division) => ({
+          name: division.name,
+          description: division.description || '',
+          industry: division.industry || '',
+          fieldMapping: division.fieldMapping || '',
+          isExisting: true,
+          id: division.id,
+        }));
+        set(state => {
+          const databaseNames = new Set(
+            canonicalPendingDivisions.map(division => division.name.trim().toLowerCase())
+          );
+          const unsavedDivisions = state.orgStructure.pendingDivisions.filter(division =>
+            !division.isExisting
+            && !databaseNames.has(division.name.trim().toLowerCase())
+          );
+          return {
+            divisions: divisionsData,
+            orgStructure: {
+              ...state.orgStructure,
+              pendingDivisions: [...canonicalPendingDivisions, ...unsavedDivisions],
+            },
+          };
+        });
         state.updateCache('divisions');
 
       } else {
@@ -1267,7 +1322,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
         return;
       }
       
-      const response = await fetch(`/api/clusters?companyId=${companyId}`, {
+      const response = await fetch('/api/sales-zones', {
         headers: {
           'Authorization': `Bearer ${getSessionToken()}`,
           'Content-Type': 'application/json'
@@ -1275,8 +1330,39 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
       });
 
       if (response.ok) {
-        const clustersData = await response.json();
-        set({ clusters: clustersData });
+        const payload = await response.json();
+        const salesZones = Array.isArray(payload.salesZones) ? payload.salesZones : [];
+        const canonicalPendingZones = salesZones.map((zone: any) => ({
+          name: zone.name,
+          description: zone.description || '',
+          divisionId: zone.divisions?.[0]?.id || -1,
+          divisionName: zone.divisions?.[0]?.name || '',
+          divisionIds: (zone.divisions || []).map((division: any) => division.id),
+          divisionNames: (zone.divisions || []).map((division: any) => division.name),
+          countryCode: zone.country_code || '',
+          region: zone.region || '',
+          fieldMapping: 'Sales Zone',
+          isExisting: true,
+          id: zone.id,
+        }));
+        set(state => {
+          const databaseNames = new Set(
+            canonicalPendingZones.map(zone => zone.name.trim().toLowerCase())
+          );
+          const unsavedZones = state.orgStructure.pendingClusters.filter(zone =>
+            !zone.isExisting
+            && !databaseNames.has(zone.name.trim().toLowerCase())
+          );
+          return {
+            // Keep the legacy store field populated for components not migrated yet,
+            // but its rows now represent canonical company-level sales zones.
+            clusters: canonicalPendingZones as any,
+            orgStructure: {
+              ...state.orgStructure,
+              pendingClusters: [...canonicalPendingZones, ...unsavedZones],
+            },
+          };
+        });
         state.updateCache('clusters');
 
       } else {
@@ -1290,7 +1376,53 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
   },
 
   loadSopCycleConfigs: async () => {
-
+    const sessionToken = getSessionToken();
+    if (!sessionToken) return;
+    set({ isLoadingSopCycleConfigs: true });
+    try {
+      const response = await fetch('/api/planning-cadence-configs', {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      });
+      if (!response.ok) {
+        console.error('[RefactoredStore] Failed to load planning cadence configurations:', response.status);
+        return;
+      }
+      const payload = await response.json();
+      const configs = (Array.isArray(payload.configs) ? payload.configs : []).map((config: any) => ({
+        ...config,
+        workingDaysSettings: config.workingDaysSettings || {
+          startDate: { useWorkingDays: false },
+          cutOffPeriod: { useWorkingDays: false, enabled: true },
+        },
+        workingDaysConfig: config.workingDaysConfig || {
+          monday: true,
+          tuesday: true,
+          wednesday: true,
+          thursday: true,
+          friday: true,
+          saturday: false,
+          sunday: false,
+          holidays: [],
+        },
+      }));
+      const companyConfig = configs.find((config: SopCycleConfig) => !config.divisionId);
+      set({
+        sopCycleConfigs: configs,
+        sopCycleConfig: companyConfig ? {
+          frequency: companyConfig.frequency,
+          startDay: companyConfig.startDay,
+          startMonth: companyConfig.startMonth,
+          cutOffDays: companyConfig.cutOffDays,
+          divisionId: undefined,
+          workingDaysSettings: companyConfig.workingDaysSettings,
+          workingDaysConfig: companyConfig.workingDaysConfig,
+        } : null,
+      });
+    } catch (error) {
+      console.error('[RefactoredStore] Error loading planning cadence configurations:', error);
+    } finally {
+      set({ isLoadingSopCycleConfigs: false });
+    }
   },
 
   loadSetupStatus: async () => {
@@ -1326,12 +1458,23 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
       
       if (response.ok) {
         const data = await response.json();
+        const savedConfig = data.config || {};
+        const aggregatableFields = Array.isArray(savedConfig.aggregatableFields)
+          ? savedConfig.aggregatableFields
+          : savedConfig.brandField
+            ? [{
+                id: 'brand',
+                name: 'Brand',
+                datasetColumn: savedConfig.brandField,
+              }]
+            : stateDefaultAggregatableFields;
         
         // Merge with existing org structure, preserving any pending data
         set((state) => ({
           orgStructure: {
             ...state.orgStructure,
-            ...data.config,
+            ...savedConfig,
+            aggregatableFields,
             // Preserve pending data and CSV import data
             pendingDivisions: state.orgStructure.pendingDivisions,
             pendingClusters: state.orgStructure.pendingClusters,
@@ -1371,6 +1514,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
         get().loadDivisions(),
         get().loadClusters(),
         get().loadFieldMappings(),
+        get().loadSopCycleConfigs(),
         get().loadSetupStatus(),
         get().loadOrgStructureConfig()
       ]);
@@ -1579,7 +1723,31 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
   },
 
   createSopCycleConfig: async (config) => {
-
+    set(state => {
+      const companyId = state.company?.id || config.companyId || 0;
+      const nextConfig = { ...config, companyId };
+      const existingIndex = state.sopCycleConfigs.findIndex(existing =>
+        (existing.divisionId || null) === (nextConfig.divisionId || null)
+        && (existing.divisionName || null) === (nextConfig.divisionName || null)
+      );
+      const nextConfigs = [...state.sopCycleConfigs];
+      if (existingIndex >= 0) nextConfigs[existingIndex] = { ...nextConfigs[existingIndex], ...nextConfig };
+      else nextConfigs.push(nextConfig);
+      return {
+        sopCycleConfigs: nextConfigs,
+        sopCycleConfig: nextConfig.divisionId || nextConfig.divisionName
+          ? state.sopCycleConfig
+          : {
+          frequency: nextConfig.frequency,
+          startDay: nextConfig.startDay,
+          startMonth: nextConfig.startMonth,
+          cutOffDays: nextConfig.cutOffDays,
+          divisionId: nextConfig.divisionId,
+          workingDaysSettings: nextConfig.workingDaysSettings,
+          workingDaysConfig: nextConfig.workingDaysConfig,
+        },
+      };
+    });
   },
 
   updateSopCycleConfig: async (id, config) => {
@@ -1698,8 +1866,49 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
   },
 
   importSetupCsvData: async () => {
+    const csvData = get().orgStructure.csvImportData;
+    const sessionToken = getSessionToken();
+    if (!csvData) {
+      return { success: true };
+    }
+    if (!sessionToken) {
+      return { success: false, error: 'Your session has expired. Please log in again.' };
+    }
+    if (!csvData.headers || !csvData.data || !csvData.columnMappings) {
+      return { success: false, error: 'The setup CSV mapping is incomplete.' };
+    }
 
-    return { success: false, error: 'Not implemented yet' };
+    try {
+      const response = await fetch('/api/process-manual-import', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${sessionToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          headers: csvData.headers,
+          data: csvData.data,
+          mappings: csvData.columnMappings,
+          dateFormat: csvData.dateFormat,
+          transpose: csvData.transpose,
+          finalColumnRoles: csvData.finalColumnRoles,
+          originalCsvString: csvData.originalCsv,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        return {
+          success: false,
+          error: result.details || result.error || 'Failed to import the setup CSV.',
+        };
+      }
+      return { success: true, datasetId: result.datasetId };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to import the setup CSV.',
+      };
+    }
   },
 
   createAllPendingItems: async () => {
@@ -1720,6 +1929,97 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
   getFieldDefinitionId: (fieldName) => {
 
     return null;
+  },
+
+  completeSetup: async () => {
+    const state = get();
+    const sessionToken = getSessionToken();
+    if (!sessionToken) {
+      return { success: false, error: 'Your session has expired. Please log in again.' };
+    }
+    if (!state.companyForm.name.trim()) {
+      return { success: false, error: 'Company name is required.' };
+    }
+
+    try {
+      const response = await fetch('/api/setup/finalize', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${sessionToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          company: state.companyForm,
+          orgStructure: state.orgStructure,
+          sopCycleConfig: state.sopCycleConfig,
+          sopCycleConfigs: state.sopCycleConfigs,
+          complete: true,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        return {
+          success: false,
+          error: result.details || result.error || 'Failed to complete setup.',
+        };
+      }
+
+      set({
+        setupStatus: {
+          setupRequired: false,
+          setupWizardAccessible: false,
+          hasDatasets: Boolean(state.orgStructure.csvImportData),
+          divisionCount: result.summary?.divisions || 0,
+          clusterCount: result.summary?.clusters || 0,
+          datasetCount: state.orgStructure.csvImportData ? 1 : 0,
+          companyCount: 1,
+        },
+      });
+      return result;
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to complete setup.',
+      };
+    }
+  },
+
+  saveSetupDraft: async () => {
+    const state = get();
+    const sessionToken = getSessionToken();
+    if (!sessionToken || !state.companyForm.name.trim()) {
+      return { success: false, error: 'Company name is required before autosave can begin.' };
+    }
+    try {
+      const response = await fetch('/api/setup/finalize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${sessionToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          company: state.companyForm,
+          orgStructure: state.orgStructure,
+          sopCycleConfig: state.sopCycleConfig,
+          sopCycleConfigs: state.sopCycleConfigs,
+          complete: false,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        return { success: false, error: result.details || result.error || 'Autosave failed.' };
+      }
+      await Promise.all([
+        get().loadDivisions(true),
+        get().loadClusters(true),
+      ]);
+      return { success: true };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : 'Autosave failed.',
+      };
+    }
   },
 
   initializeMultipleCsvImport: (remainingDivisions?) => {
@@ -1883,7 +2183,10 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     // Only add DB divisions if they're not already in pending AND not in deletedItems
     const newPendingDivisions = dbDivisions
       .filter(dbDivision => 
-        !pendingDivisions.some(pending => pending.id === dbDivision.id) &&
+        !pendingDivisions.some(pending =>
+          pending.id === dbDivision.id
+          || pending.name.trim().toLowerCase() === dbDivision.name.trim().toLowerCase()
+        ) &&
         !deletedDivisions.some(deleted => deleted.id === dbDivision.id)
       )
       .map(dbDivision => ({
@@ -2519,4 +2822,4 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
       return state.orgStructure?.csvImportData?.global || null;
     }
   }
-})); 
+}));

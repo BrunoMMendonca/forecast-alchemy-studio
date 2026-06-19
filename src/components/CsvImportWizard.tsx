@@ -38,6 +38,7 @@ import { ErrorHandler } from './CsvImportWizard/ErrorHandler';
 import { Dialog, DialogContent, DialogTitle, DialogFooter, DialogHeader } from '@/components/ui/dialog';
 import { useExistingDataDetection } from '@/hooks/useExistingDataDetection';
 import { useSetupWizardStore } from '../store/setupWizardStoreRefactored';
+import { getDivisionUploadStyle } from '@/config/datasetUploadStyle';
 
 /*
  * CsvImportWizard Component
@@ -56,6 +57,25 @@ import { useSetupWizardStore } from '../store/setupWizardStoreRefactored';
 export interface CsvUploadResult {
   success: boolean;
   datasetId: number;
+  datasetName?: string;
+  divisionId?: number;
+  divisionName?: string;
+  salesZoneId?: number;
+  salesZoneName?: string;
+  datasetSourceId?: number;
+  versionNumber?: number;
+  datasets?: Array<{
+    datasetId: number;
+    datasetName: string;
+    divisionId: number;
+    divisionName: string;
+    salesZoneId: number;
+    salesZoneName: string;
+    datasetSourceId: number;
+    versionNumber: number;
+  }>;
+  workspaceStatus?: string;
+  resultsStale?: boolean;
   sourceFilePath?: string;   // Optional: actual file path for audit (e.g., uploads/file.csv)
   summary: {
     skuCount: number;
@@ -86,8 +106,12 @@ interface CsvImportWizardProps {
   onWizardClose?: () => void;
   // New prop for division-specific field mapping
   selectedDivision?: string | null;
+  selectedDivisionId?: number | null;
+  selectedSalesZone?: string | null;
+  selectedSalesZoneId?: number | null;
   // New prop to prevent duplicate CSV tracking during duplicate division processing
   isProcessingDuplicateDivision?: boolean;
+  compact?: boolean;
 }
 
 const SEPARATORS = [',', ';', '\t', '|'];
@@ -168,10 +192,56 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
   disableImport = false,
   onWizardClose,
   selectedDivision,
-  isProcessingDuplicateDivision
+  selectedDivisionId,
+  selectedSalesZone,
+  selectedSalesZoneId,
+  isProcessingDuplicateDivision,
+  compact = false,
 }) => {
   // Get setup wizard store state for dynamic field mapping
   const setupWizardStore = useSetupWizardStore();
+  const configuredAggregatableTypes = useMemo(
+    () => (Array.isArray(setupWizardStore.orgStructure.aggregatableFields)
+      ? setupWizardStore.orgStructure.aggregatableFields
+          .map(field => String(field?.name || '').trim())
+          .filter(Boolean)
+      : setupWizardStore.orgStructure.brandField
+        ? ['Brand']
+        : []),
+    [
+      setupWizardStore.orgStructure.aggregatableFields,
+      setupWizardStore.orgStructure.brandField,
+    ]
+  );
+  const configuredAggregatableFieldByColumn = useMemo(
+    () => new Map(
+      (setupWizardStore.orgStructure.aggregatableFields || [])
+        .filter(field => field?.name && field?.datasetColumn)
+        .map(field => [
+          String(field.datasetColumn).trim().toLowerCase(),
+          String(field.name).trim(),
+        ])
+    ),
+    [setupWizardStore.orgStructure.aggregatableFields]
+  );
+  const configuredLifecycleColumn = String(
+    setupWizardStore.orgStructure.lifecycleField?.datasetColumn || 'Lifecycle Phase'
+  ).trim().toLowerCase();
+  const canonicalizeLifecycleValue = useCallback((rawValue: unknown) => {
+    const value = String(rawValue ?? '').trim();
+    if (!value) return value;
+    const configured = setupWizardStore.orgStructure.lifecycleMappings?.find(
+      mapping => String(mapping.value || '').trim().toLowerCase() === value.toLowerCase()
+    );
+    if (configured?.phase) return configured.phase;
+    const normalized = value.toLowerCase().replace(/[_\s]+/g, '-');
+    if (['launch', 'new', 'introduction', 'intro'].includes(normalized)) return 'launch';
+    if (['stable', 'growth', 'mature', 'maturity', 'active'].includes(normalized)) return 'stable';
+    if (['end-of-life', 'eol', 'sunset', 'discontinued', 'phase-out', 'phaseout'].includes(normalized)) {
+      return 'end-of-life';
+    }
+    return value;
+  }, [setupWizardStore.orgStructure.lifecycleMappings]);
   
   const [file, setFile] = useState<File | null>(null);
   const [separator, setSeparator] = useState<string>(',');
@@ -585,6 +655,22 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
       // Post-process backend roles to convert unavailable special roles to aggregatable fields
       const processedRoles = result.columnRoles.map((role, index) => {
         const specialRoles = ['Division', 'Cluster', 'Lifecycle Phase', 'Material Code', 'Description', 'Date', 'Ignore'];
+        const configuredRole = configuredAggregatableFieldByColumn.get(
+          String(result.headers[index] || '').trim().toLowerCase()
+        );
+        if (
+          setupWizardStore.orgStructure.enableLifecycleTracking
+          && String(result.headers[index] || '').trim().toLowerCase() === configuredLifecycleColumn
+          && !['Material Code', 'Description', 'Date', 'Ignore'].includes(role)
+        ) {
+          return 'Lifecycle Phase';
+        }
+        if (
+          configuredRole
+          && !['Material Code', 'Description', 'Date', 'Ignore'].includes(role)
+        ) {
+          return configuredRole;
+        }
         
         console.log(`🔍 [POST-PROCESS] Processing role "${role}" for column "${result.headers[index]}"`);
         
@@ -707,6 +793,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
     
     if (context === 'setup') {
       const { hasMultipleDivisions, hasMultipleClusters, enableLifecycleTracking, importLevel, divisionCsvType } = setupWizardStore.orgStructure;
+      const divisionUploadStyle = getDivisionUploadStyle(setupWizardStore.orgStructure);
       
       console.log('🔍 [GET AVAILABLE ROLES] Current state:', {
         hasMultipleDivisions,
@@ -719,17 +806,8 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
       // 1. Multiple divisions are enabled AND
       // 2. Either company-level import OR division-level import with division column
       // 3. NOT in "without division column" scenario (where division columns should be aggregatable fields)
-      if (hasMultipleDivisions && 
-          (importLevel === 'company' || 
-           (importLevel === 'division' && divisionCsvType === 'withDivisionColumn'))) {
-        // Don't add Division role in "without division column" scenario
-        // Division columns should be treated as aggregatable fields instead
-        if (!(importLevel === 'division' && divisionCsvType === 'withoutDivisionColumn')) {
+      if (hasMultipleDivisions && divisionUploadStyle === 'combined') {
         baseRoles.splice(3, 0, 'Division'); // Insert after Date
-          console.log('✅ [GET AVAILABLE ROLES] Added Division role to available roles');
-        } else {
-          console.log('❌ [GET AVAILABLE ROLES] Excluded Division role for "without division column" scenario');
-        }
       } else {
         console.log('❌ [GET AVAILABLE ROLES] Division role not added - conditions not met');
       }
@@ -751,6 +829,16 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         if (baseRoles.includes('Division')) insertIndex++;
         if (baseRoles.includes('Cluster')) insertIndex++;
         baseRoles.splice(insertIndex, 0, 'Lifecycle Phase');
+      }
+    } else {
+      if (
+        getDivisionUploadStyle(setupWizardStore.orgStructure) === 'combined'
+        && setupWizardStore.orgStructure.hasMultipleDivisions
+      ) {
+        baseRoles.splice(3, 0, 'Division');
+      }
+      if (setupWizardStore.orgStructure.enableLifecycleTracking) {
+        baseRoles.splice(baseRoles.includes('Division') ? 4 : 3, 0, 'Lifecycle Phase');
       }
     }
     
@@ -797,13 +885,17 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
 
     // Get custom aggregatable types
     const customRoles = customAggTypes.map(t => ({ value: t, label: t }));
+    const configuredRoles = configuredAggregatableTypes.map(t => ({ value: t, label: t }));
 
     return [
       ...availableSpecialRoleOptions,
+      ...configuredRoles,
       ...csvColumnOptions,
       ...customRoles,
-    ].filter(option => option.value);
-  }, [previewHeader, customAggTypes, context, dateFormat]);
+    ].filter((option, index, options) =>
+      option.value && options.findIndex(candidate => candidate.value === option.value) === index
+    );
+  }, [previewHeader, customAggTypes, configuredAggregatableTypes, context, dateFormat]);
 
   const aiAggregatableFields = useMemo(() => {
     return aiTransformedData && aiTransformedData.length > 0 ? aiTransformedData.map((col) => ({ value: col, label: col })) : [];
@@ -831,13 +923,17 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
     
     // Get custom aggregatable types
     const customRoles = customAggTypes.map(t => ({ value: t, label: t }));
+    const configuredRoles = configuredAggregatableTypes.map(t => ({ value: t, label: t }));
 
     return [
       ...availableSpecialRoleOptions,
+      ...configuredRoles,
       ...csvColumnOptions,
       ...customRoles,
-    ].filter(option => option.value);
-  }, [aiResultColumns, customAggTypes, context, dateFormat]);
+    ].filter((option, index, options) =>
+      option.value && options.findIndex(candidate => candidate.value === option.value) === index
+    );
+  }, [aiResultColumns, customAggTypes, configuredAggregatableTypes, context, dateFormat]);
 
   // Handler for changing a column's role
   const handleRoleChange = (colIdx: number, role: ColumnRole) => {
@@ -960,7 +1056,9 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
           if (descIdx !== -1) entry['Description'] = row[previewHeader[descIdx]];
           aggregatableMappings.forEach(m => {
             // Keep all aggregatable fields as text to preserve formatting like "03" instead of "3"
-              entry[m.role] = row[m.originalName];
+              entry[m.role] = m.role === 'Lifecycle Phase'
+                ? canonicalizeLifecycleValue(row[m.originalName])
+                : row[m.originalName];
           });
           // Use the selected date format for parsing
           const parsedDate = parseDateWithFormat(previewHeader[i], dateFormat);
@@ -983,7 +1081,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
       }
     }
     return result;
-  }, [previewRows, columnRoles, dateRange, previewHeader, columnMappings, dateFormat, numberFormat]);
+  }, [previewRows, columnRoles, dateRange, previewHeader, columnMappings, dateFormat, numberFormat, canonicalizeLifecycleValue]);
 
   // In the normalized data preview table, show all unique keys from the first row
   const normalizedHeaders = useMemo(() => {
@@ -1143,7 +1241,9 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         
         // Add aggregatable fields
         aggregatableHeaders.forEach(({ role, header }) => {
-          entry[role] = row[header];
+          entry[role] = role === 'Lifecycle Phase'
+            ? canonicalizeLifecycleValue(row[header])
+            : row[header];
         });
         
         // Add Date
@@ -1334,7 +1434,12 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         transpose,
         finalColumnRoles,
         originalCsvData: previewRows, // Send original CSV data for detection logic
-        originalCsvString: originalCsv // Send raw CSV string for consistent hashing
+        originalCsvString: originalCsv, // Send raw CSV string for consistent hashing
+        divisionId: selectedDivisionId,
+        selectedDivision,
+        salesZoneId: selectedSalesZoneId,
+        selectedSalesZone,
+        fileName: file?.name,
       };
 
       console.log('Sending manual import payload:', {
@@ -1360,7 +1465,10 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         body: JSON.stringify(payload)
       });
 
-      const result = await response.json();
+      const contentType = response.headers.get('content-type') || '';
+      const result = contentType.includes('application/json')
+        ? await response.json()
+        : { error: `Import service returned an unexpected response (${response.status}).` };
       if (!response.ok) {
         console.error('Backend error response:', result);
         throw new Error(result.error || result.details || 'Failed to process manual import on the backend.');
@@ -1371,6 +1479,13 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
       const uploadResult = {
         success: true,
         datasetId: result.datasetId,
+        datasetName: result.datasetName,
+        divisionId: result.divisionId,
+        salesZoneId: result.salesZoneId,
+        salesZoneName: result.salesZoneName,
+        datasetSourceId: result.datasetSourceId,
+        versionNumber: result.versionNumber,
+        datasets: result.datasets,
         summary: result.summary,
         skuList: result.skuList || [],
       };
@@ -1557,6 +1672,22 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
           // Post-process backend roles to convert unavailable special roles to aggregatable fields
           const processedRoles = result.columnRoles.map((role, index) => {
             const specialRoles = ['Division', 'Cluster', 'Lifecycle Phase', 'Material Code', 'Description', 'Date', 'Ignore'];
+            const configuredRole = configuredAggregatableFieldByColumn.get(
+              String(result.headers[index] || '').trim().toLowerCase()
+            );
+            if (
+              setupWizardStore.orgStructure.enableLifecycleTracking
+              && String(result.headers[index] || '').trim().toLowerCase() === configuredLifecycleColumn
+              && !['Material Code', 'Description', 'Date', 'Ignore'].includes(role)
+            ) {
+              return 'Lifecycle Phase';
+            }
+            if (
+              configuredRole
+              && !['Material Code', 'Description', 'Date', 'Ignore'].includes(role)
+            ) {
+              return configuredRole;
+            }
             
             console.log(`🔍 [POST-PROCESS 2] Processing role "${role}" for column "${result.headers[index]}"`);
             
@@ -2290,6 +2421,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
           onDateFormatChange={handleDateFormatChange}
           numberFormat={numberFormat}
           onNumberFormatChange={handleNumberFormatChange}
+          compact={compact}
         />
       );
     }
@@ -2431,6 +2563,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
           }}
           dateFormat={dateFormat}
           onProceedToNextStep={onProceedToNextStep}
+          compact={compact}
         />
     );
   }
@@ -2527,7 +2660,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
   }, [previewRows, header, columnRoles, separator, file, userSetNumberFormat, numberFormat]);
 
   return (
-    <div className="relative">
+    <div className={compact ? 'relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1' : 'relative'}>
       {renderContent()}
       
       {/* Error Dialog */}

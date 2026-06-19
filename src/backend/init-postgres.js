@@ -31,7 +31,7 @@ async function initializeDatabase() {
   }
 }
 
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/'))) {
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
   initializeDatabase();
 }
 

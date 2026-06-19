@@ -14,6 +14,14 @@ export interface Optimization {
   createdAt: string;
   updatedAt?: string;
   progress: number;
+  error?: string | null;
+  eligibility?: {
+    eligible: boolean;
+    reason?: string | null;
+    explanation?: string | null;
+    observations?: number;
+    requiredObservations?: number;
+  } | null;
   jobs: any[];
 }
 
@@ -23,6 +31,7 @@ export interface OptimizationBatch {
   sku: string;
   skuDescription: string;
   datasetId: number;
+  cycleId?: number;
   reason: string;
   priority: number;
   createdAt: string;
@@ -44,6 +53,7 @@ export interface SKUGroup {
   sku: string;
   skuDescription: string;
   datasetId: number;
+  cycleId?: number;
   batches: Record<string, OptimizationBatch>;
   totalJobs: number;
   pendingJobs: number;
@@ -159,77 +169,21 @@ export const useOptimizationStatus = () => {
     }
   }, [fetchOptimizations, toast]);
 
-  const pauseOptimization = useCallback(async (optimizationId: string) => {
+  const retryOptimization = useCallback(async (optimizationId: string) => {
     try {
       const sessionToken = localStorage.getItem('sessionToken');
-      if (!sessionToken) {
-        throw new Error('No session token found');
-      }
-
-      const response = await fetch(`/api/optimizations/${optimizationId}/pause`, {
+      const response = await fetch(`/api/optimizations/${optimizationId}/retry`, {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${sessionToken}`
-        }
+        headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
       });
-      
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to pause optimization');
-      }
-      
       const result = await response.json();
-      toast({
-        title: 'Optimization Paused',
-        description: result.message,
-        variant: 'default',
-      });
-      
-      // Refresh the optimizations list
+      if (!response.ok) throw new Error(result.error || 'Failed to retry optimization');
+      toast({ title: 'Optimization queued', description: result.message });
       await fetchOptimizations();
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
+    } catch (error) {
       toast({
-        title: 'Error',
-        description: errorMessage,
-        variant: 'destructive',
-      });
-    }
-  }, [fetchOptimizations, toast]);
-
-  const resumeOptimization = useCallback(async (optimizationId: string) => {
-    try {
-      const sessionToken = localStorage.getItem('sessionToken');
-      if (!sessionToken) {
-        throw new Error('No session token found');
-      }
-
-      const response = await fetch(`/api/optimizations/${optimizationId}/resume`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${sessionToken}`
-        }
-      });
-      
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to resume optimization');
-      }
-      
-      const result = await response.json();
-      toast({
-        title: 'Optimization Resumed',
-        description: result.message,
-        variant: 'default',
-      });
-      
-      // Refresh the optimizations list
-      await fetchOptimizations();
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      toast({
-        title: 'Error',
-        description: errorMessage,
+        title: 'Retry failed',
+        description: error instanceof Error ? error.message : 'Unknown error',
         variant: 'destructive',
       });
     }
@@ -262,8 +216,11 @@ export const useOptimizationStatus = () => {
     );
 
     // Calculate overall progress and optimization status
-    const totalProcessable = calculatedSummary.total - calculatedSummary.cancelled;
-    calculatedSummary.progress = totalProcessable > 0 ? Math.round(((calculatedSummary.completed + calculatedSummary.failed) / totalProcessable) * 100) : 0;
+    const terminal = calculatedSummary.completed + calculatedSummary.failed
+      + calculatedSummary.cancelled + calculatedSummary.skipped;
+    calculatedSummary.progress = calculatedSummary.total > 0
+      ? Math.round((terminal / calculatedSummary.total) * 100)
+      : 0;
     calculatedSummary.isOptimizing = calculatedSummary.pending > 0 || calculatedSummary.running > 0;
 
     return calculatedSummary;
@@ -289,8 +246,7 @@ export const useOptimizationStatus = () => {
     skuGroups.forEach(skuGroup => {
       if (skuGroup.batches && typeof skuGroup.batches === 'object') {
       Object.values(skuGroup.batches).forEach(batch => {
-        // Only show in completed if not active and has completed jobs but no failed jobs
-          if (batch && !batch.isOptimizing && batch.completedJobs > 0 && batch.failedJobs === 0) {
+          if (batch && batch.completedJobs > 0) {
           completedBatches.push(batch);
         }
       });
@@ -304,8 +260,7 @@ export const useOptimizationStatus = () => {
     skuGroups.forEach(skuGroup => {
       if (skuGroup.batches && typeof skuGroup.batches === 'object') {
       Object.values(skuGroup.batches).forEach(batch => {
-        // Only show in failed if not active and has failed jobs
-          if (batch && !batch.isOptimizing && batch.failedJobs > 0) {
+          if (batch && batch.failedJobs > 0) {
           failedBatches.push(batch);
         }
       });
@@ -319,8 +274,7 @@ export const useOptimizationStatus = () => {
     skuGroups.forEach(skuGroup => {
       if (skuGroup.batches && typeof skuGroup.batches === 'object') {
       Object.values(skuGroup.batches).forEach(batch => {
-        // Only show in skipped if not active, no completed jobs, no failed jobs, but has skipped jobs
-          if (batch && !batch.isOptimizing && batch.completedJobs === 0 && batch.failedJobs === 0 && batch.skippedJobs > 0) {
+          if (batch && batch.skippedJobs > 0) {
           skippedBatches.push(batch);
         }
       });
@@ -366,8 +320,7 @@ export const useOptimizationStatus = () => {
     error,
     fetchOptimizations,
     cancelOptimization,
-    pauseOptimization,
-    resumeOptimization,
+    retryOptimization,
   }), [
     skuGroups,
     activeOptimizations,
@@ -377,9 +330,8 @@ export const useOptimizationStatus = () => {
     summary,
     fetchOptimizations,
     cancelOptimization,
-    pauseOptimization,
-    resumeOptimization,
+    retryOptimization,
   ]);
 
   return returnValue;
-}; 
+};

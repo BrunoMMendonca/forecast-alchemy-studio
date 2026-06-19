@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
@@ -8,10 +8,10 @@ import { Textarea } from '../ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Badge } from '../ui/badge';
 import { Alert, AlertDescription } from '../ui/alert';
-import { Progress } from '../ui/progress';
 import { Switch } from '../ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
-import { CheckCircle, Building2, MapPin, Calendar, Upload, ArrowRight, ArrowLeft, LogOut, Search, Info, Landmark, Trash2, Menu, X, FileText } from 'lucide-react';
+import { CheckCircle, Building2, MapPin, Calendar, Upload, ArrowRight, ArrowLeft, Search, Info, Landmark, Trash2, Menu, X, FileText } from 'lucide-react';
+import { ApplicationTopBar } from '../ApplicationShell';
 import { toast } from 'sonner';
 import countries from 'i18n-iso-countries';
 import moment from 'moment-timezone';
@@ -31,13 +31,11 @@ import { setupWizardStateMachine, SetupWizardState } from '../../state/SetupWiza
 // Import modular step components
 import {
   CompanyStep,
-  BusinessConfigurationStep,
-  CsvImportStep,
   DivisionsStep,
-  ClustersStep,
-  ProductLifecycleStep,
+  SalesZonesStep,
+  DivisionZoneAssignmentsStep,
+  ProductDataConfigurationStep,
   SopCyclesStep,
-  ImportSetupDataStep,
   SetupCompleteStep
 } from './steps';
 
@@ -65,6 +63,31 @@ const SetupWizard: React.FC = () => {
   const [currencyOpen, setCurrencyOpen] = useState(false);
   const [showStepNavigation, setShowStepNavigation] = useState(false);
   const [showImportedCsvList, setShowImportedCsvList] = useState(false);
+  const [unrestrictedAdmin, setUnrestrictedAdmin] = useState(false);
+  const [setupUser, setSetupUser] = useState<any>(null);
+  const [autosaveStatus, setAutosaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const autosaveReadyRef = useRef(false);
+  const lastAutosaveRef = useRef('');
+
+  useEffect(() => {
+    const loadAdminAccess = async () => {
+      const sessionToken = localStorage.getItem('sessionToken');
+      if (!sessionToken) return;
+      try {
+        const response = await fetch('/api/auth/me', {
+          headers: { Authorization: `Bearer ${sessionToken}` }
+        });
+        if (response.ok) {
+          const result = await response.json();
+          setUnrestrictedAdmin(Boolean(result.user?.is_super_admin));
+          setSetupUser(result.user);
+        }
+      } catch (error) {
+        console.error('Failed to load unrestricted admin access:', error);
+      }
+    };
+    loadAdminAccess();
+  }, []);
   
   // Check for page reload and reset to step 0 if needed
   useEffect(() => {
@@ -156,6 +179,7 @@ const SetupWizard: React.FC = () => {
     updateDivision,
     updateCluster,
     completeSetup,
+    saveSetupDraft,
     createAllPendingItems,
     createFieldDefinitions,
     createFieldMappings,
@@ -163,7 +187,6 @@ const SetupWizard: React.FC = () => {
     updatePendingCluster,
     addPendingDivision,
     addPendingCluster,
-    createSopCycleConfig,
     
     // Form setters
     setCompanyForm,
@@ -206,7 +229,6 @@ const SetupWizard: React.FC = () => {
     clearPendingItems,
     applyPendingChanges,
     loadDbDivisionsIntoPending,
-    loadDbClustersIntoPending,
     removeImportedCsv
   } = storeData;
 
@@ -223,13 +245,9 @@ const SetupWizard: React.FC = () => {
   const safeUpdateDivision = updateDivision || (() => Promise.resolve());
   const safeUpdateCluster = updateCluster || (() => Promise.resolve());
   const safeCompleteSetup = completeSetup || (() => Promise.resolve());
-  const safeCreateAllPendingItems = createAllPendingItems || (() => Promise.resolve({ success: false, error: 'Function not available' }));
-  const safeCreateFieldDefinitions = createFieldDefinitions || (() => Promise.resolve({ success: false, error: 'Function not available' }));
-  const safeCreateFieldMappings = createFieldMappings || (() => Promise.resolve({ success: false, error: 'Function not available' }));
-  const safeApplyPendingChanges = applyPendingChanges || (() => Promise.resolve({ success: false, error: 'Function not available' }));
+  const safeSaveSetupDraft = saveSetupDraft || (() => Promise.resolve({ success: false }));
   const safeUpdatePendingDivision = updatePendingDivision || (() => {});
   const safeUpdatePendingCluster = updatePendingCluster || (() => {});
-  const safeCreateSopCycleConfig = createSopCycleConfig || (() => Promise.resolve({ success: false, error: 'Function not available' }));
 
   const safeSetCompanyForm = setCompanyForm || (() => {});
   const safeSetNewDivision = setNewDivision || (() => {});
@@ -268,67 +286,17 @@ const SetupWizard: React.FC = () => {
   // Handle complete setup with pending items creation
   const handleCompleteSetup = async () => {
     try {
-      // Step 1: Create field definitions
-      const fieldDefinitionResult = await safeCreateFieldDefinitions();
-      if (!fieldDefinitionResult.success) {
-        toast.error(fieldDefinitionResult.error || 'Failed to create field definitions');
-        return;
+      const result = await safeCompleteSetup();
+      if (!result?.success) {
+        toast.error(result?.error || 'Failed to complete setup');
+        return false;
       }
-      
-      // Step 2: Import CSV data if available
-      if (orgStructure.csvImportData) {
-        const importResult = await safeImportSetupCsvData();
-        if (!importResult.success) {
-          toast.error(importResult.error || 'Failed to import CSV data');
-          return;
-        }
-      }
-      
-      // Step 3: Create field mappings
-      const fieldMappingResult = await safeCreateFieldMappings();
-      if (!fieldMappingResult.success) {
-        toast.error(fieldMappingResult.error || 'Failed to create field mappings');
-        return;
-      }
-      
-      // Step 4: Create all pending divisions and clusters
-      const pendingResult = await safeCreateAllPendingItems();
-      if (!pendingResult.success) {
-        toast.error(pendingResult.error || 'Failed to create pending divisions and clusters');
-        return;
-      }
-      
-      // Step 5: Apply any pending delete/restore operations
-      const pendingChangesResult = await safeApplyPendingChanges();
-      if (!pendingChangesResult.success) {
-        toast.error(pendingChangesResult.error || 'Failed to apply pending changes');
-        return;
-      }
-      
-      // Step 6: Save S&OP configuration if it exists
-      if (sopCycleConfig) {
-        try {
-          await safeCreateSopCycleConfig({
-            ...sopCycleConfig,
-            companyId: company?.id || 1,
-            isActive: true,
-            autoGenerate: true,
-            generateFromDate: new Date().toISOString().split('T')[0],
-            generateCount: 12 // Generate 12 cycles by default
-          });
-          toast.success('S&OP configuration saved successfully');
-        } catch (error) {
-          console.error('Error saving S&OP configuration:', error);
-          toast.error('Failed to save S&OP configuration');
-          return;
-        }
-      }
-      
-      // Step 7: Complete the setup
-      await safeCompleteSetup();
+      toast.success('Configuration saved successfully');
+      return true;
     } catch (error) {
       console.error('Error completing setup:', error);
       toast.error('Failed to complete setup');
+      return false;
     }
   };
 
@@ -424,67 +392,15 @@ const SetupWizard: React.FC = () => {
 
   // Calculate dynamic steps based on setup flow
   const getSteps = () => {
-    const baseSteps = [
+    return [
       { title: 'Company Details', description: 'Configure your company information' },
-      { title: 'Business Configuration', description: 'Configure your organizational structure, data import approach, and product lifecycle management' }
+      { title: 'Manage Divisions', description: 'Use the default portfolio or add optional organizational divisions' },
+      { title: 'Sales Zones', description: 'Create shared markets such as Portugal, Spain, or France' },
+      { title: 'Division-Zone Assignments', description: 'Assign sales zones to one or more divisions' },
+      { title: 'Product & Data Configuration', description: 'Configure division and sales-zone imports, product fields, and lifecycle tracking' },
+      { title: 'Planning Cadence', description: 'Set company defaults and optional division overrides' },
+      { title: 'Setup Complete', description: 'Review and finish organization setup' }
     ];
-
-    // Special handling for division-level import without division column
-    const isDivisionLevelWithoutColumn = orgStructure.importLevel === 'division' && 
-                                       orgStructure.divisionCsvType === 'withoutDivisionColumn' &&
-                                       orgStructure.hasMultipleClusters;
-
-    // Special handling for division-level import without division column AND no clusters
-    const isDivisionLevelWithoutColumnNoClusters = orgStructure.importLevel === 'division' && 
-                                                  orgStructure.divisionCsvType === 'withoutDivisionColumn' &&
-                                                  !orgStructure.hasMultipleClusters;
-
-
-    if (isDivisionLevelWithoutColumn) {
-      // Flow: Manual divisions first, then CSV import for clusters, then manual cluster editing
-      baseSteps.push({ title: 'Manage Divisions', description: 'Create business divisions' });
-      baseSteps.push({ title: 'CSV Import & Column Mapping', description: 'Upload cluster data for each division' });
-      baseSteps.push({ title: 'Manage Clusters', description: 'Edit clusters from CSV and add additional clusters' });
-    } else if (isDivisionLevelWithoutColumnNoClusters) {
-      // Flow: Manual divisions first, then CSV import for column mapping (before product lifecycle or S&OP)
-      baseSteps.push({ title: 'Manage Divisions', description: 'Create business divisions' });
-      baseSteps.push({ title: 'CSV Import & Column Mapping', description: 'Upload a CSV file to automatically detect and map your data structure for divisions, clusters, and lifecycle phases.' });
-    } else {
-      // Standard flow
-      // Add CSV Import step if CSV upload is required
-      if (orgStructure.setupFlow?.requiresCsvUpload) {
-        baseSteps.push({ title: 'CSV Import & Column Mapping', description: 'Upload a CSV file to automatically detect and map your data structure for divisions, clusters, and lifecycle phases.' });
-
-      }
-
-      // Add Divisions step if not skipped
-      if (!orgStructure.setupFlow?.skipDivisionStep) {
-        baseSteps.push({ title: 'Manage Divisions', description: 'Create and edit business divisions' });
-      }
-
-      // Add Clusters step if not skipped
-      if (!orgStructure.setupFlow?.skipClusterStep) {
-        baseSteps.push({ title: 'Manage Clusters', description: 'Create and edit geographic/operational clusters' });
-      }
-    }
-
-    // Add Product Life Cycle step if lifecycle tracking is enabled
-    if (orgStructure.enableLifecycleTracking) {
-      baseSteps.push({ title: 'Product Life Cycle', description: 'Configure lifecycle phase mappings' });
-    }
-
-    // Add S&OP Cycles step
-    baseSteps.push({ title: 'S&OP Cycles', description: 'Create planning cycles' });
-
-    // Add final step to ask about importing setup data
-    if (orgStructure.csvImportData) {
-      baseSteps.push({ title: 'Import Setup Data', description: 'Import your setup CSV as first dataset' });
-    }
-
-    // Always add the Setup Complete step
-    baseSteps.push({ title: 'Setup Complete', description: 'Finish setup and start forecasting' });
-
-    return baseSteps;
   };
 
   const steps = getSteps();
@@ -503,6 +419,42 @@ const SetupWizard: React.FC = () => {
   useEffect(() => {
     memoizedSafeLoadAllData();
   }, [memoizedSafeLoadAllData]);
+
+  const autosaveSnapshot = JSON.stringify({
+    companyForm,
+    orgStructure,
+    sopCycleConfig,
+    sopCycleConfigs: storeData.sopCycleConfigs,
+  });
+
+  useEffect(() => {
+    if (isLoading || !company?.id || !companyForm.name.trim()) return;
+    if (!autosaveReadyRef.current) {
+      autosaveReadyRef.current = true;
+      lastAutosaveRef.current = autosaveSnapshot;
+      setAutosaveStatus('saved');
+      return;
+    }
+    if (autosaveSnapshot === lastAutosaveRef.current) return;
+
+    setAutosaveStatus('saving');
+    const timer = window.setTimeout(async () => {
+      const result = await safeSaveSetupDraft();
+      if (result?.success) {
+        lastAutosaveRef.current = autosaveSnapshot;
+        setAutosaveStatus('saved');
+      } else {
+        setAutosaveStatus('error');
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [
+    autosaveSnapshot,
+    company?.id,
+    companyForm.name,
+    isLoading,
+    safeSaveSetupDraft,
+  ]);
 
   // Calculate setup flow after data loads
   useEffect(() => {
@@ -620,22 +572,7 @@ const SetupWizard: React.FC = () => {
     // Removed to prevent infinite loops
   }, [divisions, orgStructure.pendingDivisions]);
 
-  // Load DB divisions into pending when Divisions step is rendered
-  useEffect(() => {
-    if (currentStep === getStepIndexByTitle('Manage Divisions')) {
-      loadDbDivisionsIntoPending();
-    }
-  }, [currentStep, loadDbDivisionsIntoPending]);
-
-  // Load DB clusters into pending when Clusters step is rendered
-  useEffect(() => {
-    if (currentStep === getStepIndexByTitle('Manage Clusters')) {
-      loadDbClustersIntoPending();
-    }
-  }, [currentStep, loadDbClustersIntoPending]);
-
-  // Note: loadDbDivisionsIntoPending and loadDbClustersIntoPending are now handled by loadAllData
-  // which properly sets isExisting and id flags for database entities
+  // Persisted divisions and sales zones are hydrated canonically by loadAllData.
 
   // Timezone data preparation
   const getTimezoneOptions = () => {
@@ -834,6 +771,16 @@ const SetupWizard: React.FC = () => {
 
   // Use state machine for navigation validation
   const canProceedToNextStep = () => {
+    if (unrestrictedAdmin) return true;
+
+    const title = steps[currentStep]?.title;
+    if (title === 'Company Details') return Boolean(companyForm.name?.trim());
+    if (title === 'Manage Divisions') return pendingDivisions.length > 0;
+    if (title === 'Sales Zones') return pendingClusters.length > 0;
+    if (title === 'Division-Zone Assignments') {
+      return pendingClusters.every(zone => Array.isArray(zone.divisionIds) && zone.divisionIds.length > 0);
+    }
+    if (title === 'Product & Data Configuration' || title === 'Planning Cadence') return true;
     // Update state machine context with current data
     setupWizardStateMachine.updateContext({
       currentState: getCurrentStateFromStepTitle(steps[currentStep]?.title),
@@ -896,16 +843,20 @@ const SetupWizard: React.FC = () => {
       case 'Company Details':
         return 'business-configuration';
       case 'Business Configuration':
+      case 'Product & Data Configuration':
         return 'business-configuration';
       case 'CSV Import & Column Mapping':
         return 'csv-import';
       case 'Manage Divisions':
         return 'divisions';
       case 'Manage Clusters':
+      case 'Sales Zones':
+      case 'Division-Zone Assignments':
         return 'clusters';
       case 'Product Life Cycle':
         return 'product-lifecycle';
       case 'S&OP Cycles':
+      case 'Planning Cadence':
         return 'sop-cycles';
       case 'Setup Complete':
         return 'setup-complete';
@@ -947,7 +898,7 @@ const SetupWizard: React.FC = () => {
     // console.log('[DEBUG] Current step title:', currentStepData?.title);
     
     // Check if we need to show S&OP Cycles step
-    const sopCyclesIndex = getStepIndexByTitle('S&OP Cycles');
+    const sopCyclesIndex = getStepIndexByTitle('Planning Cadence');
     const setupCompleteIndex = getStepIndexByTitle('Setup Complete');
     
     // console.log('[DEBUG] getStepIndexByTitle(\'S&OP Cycles\') =', sopCyclesIndex);
@@ -978,31 +929,11 @@ const SetupWizard: React.FC = () => {
           />
         );
 
-      case 'Business Configuration':
+      case 'Product & Data Configuration':
         return (
-          <BusinessConfigurationStep
+          <ProductDataConfigurationStep
             orgStructure={orgStructure}
-            safeSetOrgStructure={safeSetOrgStructure}
-            safeCalculateSetupFlow={safeCalculateSetupFlow}
-            safeInitializeMultipleCsvImport={safeInitializeMultipleCsvImport}
-            getAvailableImportLevels={getAvailableImportLevels}
-            handleImportLevelChange={handleImportLevelChange}
-          />
-        );
-
-      case 'CSV Import & Column Mapping':
-        return (
-          <CsvImportStep
-            orgStructure={orgStructure}
-            pendingDivisions={pendingDivisions}
-            pendingClusters={pendingClusters}
-            setCurrentStep={goToStep}
-            getStepIndexByTitle={getStepIndexByTitle}
-            safeSetOrgStructure={safeSetOrgStructure}
-            safeSetNewDivision={safeSetNewDivision}
-            safeSetNewCluster={safeSetNewCluster}
-            safeClearPendingItems={safeClearPendingItems}
-            storeData={storeData}
+            setOrgStructure={safeSetOrgStructure}
           />
         );
 
@@ -1016,8 +947,6 @@ const SetupWizard: React.FC = () => {
             editDivisionForm={editDivisionForm}
             isLoadingDivisions={isLoadingDivisions}
             newDivision={newDivision}
-            setCurrentStep={goToStep}
-            getStepIndexByTitle={getStepIndexByTitle}
             safeSetEditingDivision={safeSetEditingDivision}
             safeSetEditDivisionForm={safeSetEditDivisionForm}
             safeCreateDivision={safeCreateDivision}
@@ -1026,37 +955,26 @@ const SetupWizard: React.FC = () => {
           />
         );
 
-      case 'Manage Clusters':
+      case 'Sales Zones':
         return (
-          <ClustersStep
+          <SalesZonesStep
+            salesZones={pendingClusters}
+            divisions={pendingDivisions}
             orgStructure={orgStructure}
-            pendingDivisions={pendingDivisions}
-            pendingClusters={pendingClusters}
-            divisions={divisions}
-            clusters={clusters}
-            editingCluster={editingCluster}
-            editClusterForm={editClusterForm}
-            isLoadingClusters={isLoadingClusters}
-            newCluster={newCluster}
-            setCurrentStep={goToStep}
-            getStepIndexByTitle={getStepIndexByTitle}
-            safeSetEditingCluster={safeSetEditingCluster}
-            safeSetEditClusterForm={safeSetEditClusterForm}
-            safeCreateCluster={safeCreateCluster}
-            safeSetNewCluster={safeSetNewCluster}
-            handleUpdatePendingCluster={handleUpdatePendingCluster}
+            setOrgStructure={safeSetOrgStructure}
           />
         );
 
-      case 'Product Life Cycle':
+      case 'Division-Zone Assignments':
         return (
-          <ProductLifecycleStep
-            orgStructure={orgStructure}
-            safeSetOrgStructure={safeSetOrgStructure}
+          <DivisionZoneAssignmentsStep
+            divisions={pendingDivisions}
+            salesZones={pendingClusters}
+            setOrgStructure={safeSetOrgStructure}
           />
         );
 
-      case 'S&OP Cycles':
+      case 'Planning Cadence':
         return (
           <SopCyclesStep
             pendingDivisions={pendingDivisions}
@@ -1069,17 +987,6 @@ const SetupWizard: React.FC = () => {
           />
         );
 
-      case 'Import Setup Data':
-        return (
-          <ImportSetupDataStep
-            orgStructure={orgStructure}
-            pendingDivisions={pendingDivisions}
-            pendingClusters={pendingClusters}
-            setCurrentStep={goToStep}
-            getStepIndexByTitle={getStepIndexByTitle}
-          />
-        );
-
       case 'Setup Complete':
         return (
           <SetupCompleteStep
@@ -1087,6 +994,8 @@ const SetupWizard: React.FC = () => {
             pendingDivisions={pendingDivisions}
             pendingClusters={pendingClusters}
             handleCompleteSetup={handleCompleteSetup}
+            hasSetupCsv={Boolean(orgStructure.csvImportData)}
+            importSetupCsv={safeImportSetupCsvData}
           />
         );
 
@@ -1226,32 +1135,24 @@ const SetupWizard: React.FC = () => {
     <div className="flex h-screen bg-gray-100 dark:bg-gray-900">
       <div className="flex-1 flex flex-col overflow-hidden">
         <header className="bg-white dark:bg-gray-800 shadow-sm">
-          <div className="max-w-7xl mx-auto py-4 px-4 sm:px-6 lg:px-8 flex justify-between items-center">
-            <div className="flex items-center space-x-4">
-              <h1 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
-                Organization Setup
-              </h1>
-              <Badge variant="outline" className="text-blue-600 border-blue-600">
-                Step {currentStep + 1} of {steps.length}
-              </Badge>
-            </div>
-            <div className="flex items-center space-x-4">
-              <div className="flex items-center space-x-2">
-                <Progress value={((currentStep + 1) / steps.length) * 100} className="w-32" />
-                <span className="text-sm text-gray-600 dark:text-gray-400">
-                  {Math.round(((currentStep + 1) / steps.length) * 100)}%
+          <ApplicationTopBar
+            user={setupUser}
+            onLogout={handleLogout}
+            headerContent={
+              <>
+                <Badge variant="outline" className="border-blue-600 text-blue-600">
+                  Organization Setup · {currentStep + 1}/{steps.length}
+                </Badge>
+                <span className={`text-xs ${
+                  autosaveStatus === 'error' ? 'text-red-600' :
+                  autosaveStatus === 'saving' ? 'text-blue-600' : 'text-green-600'
+                }`}>
+                  {autosaveStatus === 'saving' ? 'Saving…' :
+                   autosaveStatus === 'error' ? 'Autosave failed' : 'All changes saved'}
                 </span>
-              </div>
-              <Button 
-                variant="ghost" 
-                onClick={handleLogout}
-                className="flex items-center gap-2 text-gray-700 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
-              >
-                <LogOut className="h-4 w-4" />
-                <span>Logout</span>
-              </Button>
-            </div>
-          </div>
+              </>
+            }
+          />
           
           {/* Professional Progress Bar */}
           <div className="border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
@@ -1420,17 +1321,19 @@ const SetupWizard: React.FC = () => {
                   <button
                     key={index}
                           onClick={() => {
-                            if (index <= currentStep) {
-                              setCurrentStep(index);
+                            if (unrestrictedAdmin || index <= currentStep) {
+                              goToStep(index);
                               setShowStepNavigation(false);
                             }
                           }}
-                          disabled={index > currentStep}
+                          disabled={!unrestrictedAdmin && index > currentStep}
                           className={`w-full text-left p-3 rounded-lg border transition-all duration-200 ${
                       index === currentStep
                               ? 'border-blue-200 bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300'
                         : index < currentStep
                               ? 'border-gray-200 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:border-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600'
+                              : unrestrictedAdmin
+                              ? 'border-gray-200 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:border-blue-300 hover:bg-blue-50'
                               : 'border-gray-200 bg-gray-50 dark:bg-gray-700 text-gray-400 dark:text-gray-500 cursor-not-allowed'
                     }`}
                   >
@@ -1480,10 +1383,10 @@ const SetupWizard: React.FC = () => {
           {renderStep()}
           
           {/* Navigation Buttons */}
-          {currentStep <= getStepIndexByTitle('S&OP Cycles') && currentStep !== getStepIndexByTitle('Setup Complete') && (
+          {currentStep <= getStepIndexByTitle('Planning Cadence') && currentStep !== getStepIndexByTitle('Setup Complete') && (
             <div className="max-w-4xl mx-auto mt-8">
               {/* Validation Error Message */}
-              {getValidationErrorMessage() && (
+              {!unrestrictedAdmin && getValidationErrorMessage() && (
                 <Alert className="mb-4 border-red-200 bg-red-50">
                   <AlertDescription className="text-red-800">
                     {getValidationErrorMessage()}
@@ -1497,7 +1400,7 @@ const SetupWizard: React.FC = () => {
                   <Button
                     variant="outline"
                     onClick={prevStep}
-                    disabled={currentStep <= 1 ? false : !setupWizardStateMachine.canGoToPreviousStep()}
+                    disabled={false}
                     className="flex items-center space-x-2"
                   >
                     <ArrowLeft className="h-4 w-4" />
@@ -1513,12 +1416,8 @@ const SetupWizard: React.FC = () => {
                         <div>
                           <Button
                             onClick={nextStep}
-                            disabled={
-                              (currentStep === 1 && (!orgStructure.importLevel || (orgStructure.importLevel === 'division' && !orgStructure.divisionCsvType))) ||
-                              !canProceedToNextStep()
-                            }
+                            disabled={!canProceedToNextStep()}
                             className={`flex items-center space-x-2 ${
-                              (currentStep === 1 && (!orgStructure.importLevel || (orgStructure.importLevel === 'division' && !orgStructure.divisionCsvType))) ||
                               !canProceedToNextStep()
                                 ? 'bg-gray-400 cursor-not-allowed' 
                                 : 'bg-blue-600 hover:bg-blue-700'
@@ -1562,11 +1461,6 @@ const SetupWizard: React.FC = () => {
           
 
         </main>
-      </div>
-      
-      {/* Floating logo container, top left */}
-      <div className="fixed top-4 left-6 z-50 bg-white rounded-lg p-2 shadow-sm">
-        <img src="/forecast_alchemy_logo.svg" alt="Forecast Alchemy Logo" className="h-20 w-auto" />
       </div>
       
       {/* Imported CSV Files Popup */}

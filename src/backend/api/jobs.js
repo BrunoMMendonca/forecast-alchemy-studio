@@ -1,17 +1,19 @@
 import express from 'express';
-import { Pool } from 'pg';
+import crypto from 'crypto';
 import { authenticateToken } from '../auth.js';
+import { pgPool } from '../db.js';
+import {
+  getCanonicalModelId,
+  getEngineModelId,
+  getMinimumTrainingObservations,
+  getModelDefinition
+} from '../models/registry.js';
+import {
+  selectComparableRows,
+  selectOptimizationWinner
+} from '../optimization/OptimizationComparison.js';
 
 const router = express.Router();
-
-// Database configuration
-const pgPool = new Pool({
-  host: process.env.PGHOST,
-  port: process.env.PGPORT,
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD
-});
 
 /**
  * Get jobs status
@@ -98,48 +100,158 @@ router.get('/status', authenticateToken, async (req, res) => {
  */
 router.get('/best-results-per-model', authenticateToken, async (req, res) => {
   try {
-    const { sku, datasetId, modelId, method } = req.query;
+    const { sku, datasetId, modelId, method, cycleId } = req.query;
     const companyId = req.user.company_id;
 
     if (!sku || !datasetId) {
       return res.status(400).json({ error: 'SKU and dataset ID are required' });
     }
 
-    // Check if optimization_results table exists
-    const tableCheck = await pgPool.query(`
-      SELECT EXISTS (
-        SELECT FROM information_schema.tables 
-        WHERE table_schema = 'public' 
-        AND table_name = 'optimization_results'
-      );
-    `);
-
-    if (!tableCheck.rows[0].exists) {
-      console.log('Database tables not initialized yet, returning empty results');
-      return res.json({ results: [] });
+    const params = [companyId, sku, Number(datasetId)];
+    let filters = '';
+    if (cycleId) {
+      params.push(Number(cycleId));
+      filters += ` AND job.sop_cycle_id = $${params.length}`;
     }
-
-    let query = `
-      SELECT * FROM optimization_results 
-      WHERE company_id = $1 AND hash LIKE $2
-    `;
-    const params = [companyId, `%${sku}%`];
-
     if (modelId) {
-      query += ` AND method = $${params.length + 1}`;
-      params.push(modelId);
+      params.push(getCanonicalModelId(modelId) || modelId);
+      filters += ` AND COALESCE(job.payload ->> 'requestedModelId', result.model_id) = $${params.length}`;
     }
-
-    if (method) {
-      query += ` AND method = $${params.length + 1}`;
+    if (method && method !== 'all') {
       params.push(method);
+      filters += ` AND job.method = $${params.length}`;
     }
 
-    query += ` ORDER BY created_at DESC`;
+    const result = await pgPool.query(
+      `SELECT
+         job.id AS job_id,
+         job.optimization_id,
+         job.batch_id,
+         job.sku_code,
+         job.dataset_id,
+         job.sop_cycle_id,
+         job.method,
+         job.created_at,
+         job.completed_at,
+         job.payload,
+         result.parameters,
+         result.scores,
+         result.evaluation_snapshot,
+         result.evaluation_version,
+         result.evaluation_kind
+       FROM optimization_jobs job
+       JOIN optimization_results result ON result.job_id = job.id
+       WHERE job.company_id = $1
+         AND job.sku_code = $2
+         AND job.dataset_id = $3
+         AND job.status = 'completed'
+         ${filters}
+       ORDER BY job.completed_at DESC NULLS LAST, job.id DESC`,
+      params
+    );
 
-    const result = await pgPool.query(query, params);
+    const comparison = selectComparableRows(result.rows);
+    const comparisonRows = comparison.rows;
+    const grouped = new Map();
+    for (const row of comparisonRows) {
+      const publicModelId = getCanonicalModelId(
+        row.payload?.requestedModelId || row.payload?.modelTypes?.[0]
+      ) || row.payload?.requestedModelId || row.payload?.modelTypes?.[0] || 'unknown';
+      const parameters = Array.isArray(row.parameters) ? row.parameters : [];
+      const scores = Array.isArray(row.scores) ? row.scores : [];
+      const allResults = scores.map((score, index) => ({
+        ...score,
+        parameters: parameters[index] || {},
+        jobId: row.job_id,
+        sku: row.sku_code,
+        datasetId: row.dataset_id,
+        cycleId: row.sop_cycle_id,
+        optimizationId: row.optimization_id,
+        createdAt: row.created_at,
+        completedAt: row.completed_at,
+        evaluationSnapshot: row.evaluation_snapshot || {}
+        ,
+        evaluationVersion: Number(row.evaluation_version || 0),
+        evaluationKind: row.evaluation_kind || 'legacy'
+      })).filter(item => item.success !== false);
+      const finalWinners = allResults.filter(item => item.isParameterWinner);
+      const bestResult = [...(finalWinners.length > 0 ? finalWinners : allResults)].sort(
+        (a, b) => (b.compositeScore ?? b.accuracy ?? -Infinity)
+          - (a.compositeScore ?? a.accuracy ?? -Infinity)
+      )[0] || null;
 
-    res.json({ results: result.rows });
+      const key = publicModelId;
+      if (!grouped.has(key)) {
+        const definition = getModelDefinition(publicModelId);
+        grouped.set(key, {
+          modelType: publicModelId,
+          displayName: definition?.ModelClass.metadata?.displayName || publicModelId,
+          category: definition?.category || 'Other',
+          description: definition?.description || '',
+          isSeasonal: Boolean(definition?.ModelClass.metadata?.isSeasonal),
+          sku: row.sku_code,
+          batchId: row.batch_id,
+          datasetId: row.dataset_id,
+          cycleId: row.sop_cycle_id,
+          optimizationId: row.optimization_id,
+          methods: []
+        });
+      }
+      const modelGroup = grouped.get(key);
+      if (!modelGroup.methods.some(existingMethod => existingMethod.method === row.method)) {
+        modelGroup.methods.push({
+          method: row.method,
+          bestResult,
+          allResults
+        });
+      }
+    }
+
+    const candidates = [];
+    for (const model of grouped.values()) {
+      for (const methodResult of model.methods) {
+        const candidate = methodResult.bestResult;
+        if (candidate) {
+          candidates.push({
+            modelId: model.modelType,
+            method: methodResult.method,
+            isBaseline: model.category === 'Baseline',
+            compositeScore: candidate.compositeScore,
+            optimizationId: candidate.optimizationId,
+            jobId: candidate.jobId
+          });
+        }
+      }
+    }
+    const baselineImprovementThreshold = Number(
+      comparisonRows[0]?.evaluation_snapshot?.cycleConfiguration
+        ?.baselineImprovementThreshold ?? 0.01
+    );
+    const winner = selectOptimizationWinner(candidates, {
+      baselineImprovementThreshold
+    });
+    for (const model of grouped.values()) {
+      for (const methodResult of model.methods) {
+        if (methodResult.bestResult) {
+          methodResult.bestResult.isWinner = Boolean(
+            winner
+            && winner.jobId === methodResult.bestResult.jobId
+            && winner.method === methodResult.method
+          );
+        }
+      }
+    }
+
+    res.json({
+      totalJobs: comparisonRows.length,
+      batchId: comparison.batchId,
+      comparisonContextHash: comparison.comparisonContextHash,
+      baselineImprovementThreshold,
+      excludedContextMismatches: comparison.excludedContextMismatches,
+      winner,
+      bestResultsPerModelMethod: [...grouped.values()],
+      timestamp: new Date().toISOString()
+    });
 
   } catch (err) {
     console.error('Error fetching best results per model:', err);
@@ -153,7 +265,7 @@ router.get('/best-results-per-model', authenticateToken, async (req, res) => {
  */
 router.get('/', authenticateToken, async (req, res) => {
   try {
-    const { sku, datasetId, modelId, method, status } = req.query;
+    const { sku, datasetId, cycleId, modelId, method, status } = req.query;
     const userId = req.user.id;
     const companyId = req.user.company_id;
 
@@ -190,6 +302,10 @@ router.get('/', authenticateToken, async (req, res) => {
       query += ` AND dataset_id = $${params.length + 1}`;
       params.push(datasetId);
     }
+    if (cycleId) {
+      query += ` AND sop_cycle_id = $${params.length + 1}`;
+      params.push(cycleId);
+    }
 
     if (modelId) {
       query += ` AND method = $${params.length + 1}`;
@@ -223,34 +339,369 @@ router.get('/', authenticateToken, async (req, res) => {
  * @route POST /jobs
  */
 router.post('/', authenticateToken, async (req, res) => {
+  const client = await pgPool.connect();
+
   try {
-    const { sku, modelId, method, datasetId, reason, parameters } = req.body;
+    const {
+      sku,
+      skus,
+      modelId,
+      models,
+      method = 'grid',
+      datasetId,
+      cycleId,
+      salesZoneId,
+      cycleZoneId,
+      reason,
+      parameters,
+      batchId,
+      batchTimestamp,
+      optimizationHash,
+      metricWeights,
+      searchStrategy = 'grid',
+      randomSeed = 42,
+      randomCandidates = 50
+    } = req.body;
     const userId = req.user.id;
     const companyId = req.user.company_id;
+    const skuList = [...new Set([...(Array.isArray(skus) ? skus : []), ...(sku ? [sku] : [])])];
+    const modelList = [...new Set([...(Array.isArray(models) ? models : []), ...(modelId ? [modelId] : [])])];
 
-    if (!sku || !method || !datasetId) {
-      return res.status(400).json({ error: 'SKU, method, and dataset ID are required' });
+    if (skuList.length === 0 || modelList.length === 0 || !datasetId || !cycleId) {
+      return res.status(400).json({ error: 'At least one SKU, model, dataset ID, and cycle ID are required' });
     }
 
-    const result = await pgPool.query(`
-      INSERT INTO optimization_jobs (
-        sku_code, method, dataset_id, reason, payload, 
-        user_id, company_id, status, created_at, updated_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-      RETURNING id, optimization_id
-    `, [sku, method, datasetId, reason || null, JSON.stringify(parameters || {}), userId, companyId]);
+    const datasetResult = await client.query(
+      `SELECT id, metadata
+       FROM datasets
+       WHERE id = $1 AND company_id = $2 AND status = $3`,
+      [datasetId, companyId, 'active']
+    );
+    if (datasetResult.rows.length === 0) {
+      return res.status(404).json({ error: 'Dataset not found' });
+    }
+    const cycleResult = await client.query(
+      `SELECT sc.id, fcz.id AS cycle_zone_id, fcz.sales_zone_id,
+              fcz.cleaning_snapshot, fcz.cleaning_revision, fcz.configuration
+       FROM sop_cycles sc
+       JOIN forecast_cycle_zones fcz ON fcz.sop_cycle_id = sc.id
+       WHERE sc.id = $1
+         AND sc.company_id = $2
+         AND sc.status IN ('draft', 'active')
+         AND fcz.dataset_version_id = $3
+         AND fcz.status NOT IN ('excluded', 'finalized')
+         AND ($4::integer IS NULL OR fcz.sales_zone_id = $4)
+         AND ($5::integer IS NULL OR fcz.id = $5)`,
+      [
+        cycleId,
+        companyId,
+        datasetId,
+        Number.isInteger(Number(salesZoneId)) ? Number(salesZoneId) : null,
+        Number.isInteger(Number(cycleZoneId)) ? Number(cycleZoneId) : null
+      ]
+    );
+    if (cycleResult.rows.length === 0) {
+      return res.status(404).json({ error: 'Cycle not found or dataset is not attached to it' });
+    }
 
-    res.json({ 
-      success: true, 
-      jobId: result.rows[0].id,
-      optimizationId: result.rows[0].optimization_id,
-      message: 'Job created successfully' 
+    const resolvedCycleZoneId = cycleResult.rows[0].cycle_zone_id;
+    const resolvedSalesZoneId = cycleResult.rows[0].sales_zone_id;
+    await client.query('BEGIN');
+    const existingCleaningSnapshot = cycleResult.rows[0].cleaning_snapshot || {};
+    const snapshotNeedsUpgrade = !existingCleaningSnapshot.datasetVersionId;
+    const cleaningSnapshot = snapshotNeedsUpgrade
+      ? {
+          version: 1,
+          ...(datasetResult.rows[0].metadata?.cleaningMetadata || {}),
+          ...existingCleaningSnapshot,
+          frozenAt: new Date().toISOString(),
+          frozenBy: userId,
+          datasetVersionId: Number(datasetId)
+        }
+      : existingCleaningSnapshot;
+    let cleaningRevision = Number(cycleResult.rows[0].cleaning_revision || 0);
+    if (snapshotNeedsUpgrade) {
+      const frozen = await client.query(
+        `UPDATE forecast_cycle_zones
+         SET cleaning_snapshot = $1,
+             cleaning_revision = cleaning_revision + 1,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $2 AND company_id = $3
+         RETURNING cleaning_revision`,
+        [cleaningSnapshot, resolvedCycleZoneId, companyId]
+      );
+      cleaningRevision = Number(frozen.rows[0].cleaning_revision);
+    }
+    const cleaningSnapshotHash = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(cleaningSnapshot))
+      .digest('hex');
+    const jobs = [];
+    let jobsMerged = 0;
+    let jobsCreated = 0;
+    let jobsSkipped = 0;
+
+    const frequency = datasetResult.rows[0].metadata?.summary?.frequency || 'monthly';
+    const seasonalPeriodByFrequency = {
+      daily: 7,
+      weekly: 52,
+      monthly: 12,
+      quarterly: 4,
+      yearly: 1
+    };
+    const seasonalPeriod = seasonalPeriodByFrequency[frequency] || 12;
+    const cycleConfiguration = cycleResult.rows[0].configuration || {};
+    const evaluationConfig = {
+      horizon: Math.max(1, Number(cycleConfiguration.validationPeriods || 6)),
+      tuningFolds: Math.max(1, Number(cycleConfiguration.tuningFolds || 3)),
+      finalFolds: 1
+      ,
+      searchStrategy,
+      randomSeed: Number(randomSeed) || 42,
+      randomCandidates: Math.max(1, Number(randomCandidates) || 50)
+    };
+    const observationCounts = await client.query(
+      `SELECT sku_code, COUNT(*)::integer AS observations
+       FROM time_series_data
+       WHERE dataset_id = $1 AND sku_code = ANY($2::text[])
+       GROUP BY sku_code`,
+      [datasetId, skuList]
+    );
+    const observationsBySku = new Map(
+      observationCounts.rows.map(row => [row.sku_code, Number(row.observations)])
+    );
+    for (const skuCode of skuList) {
+      for (const submittedModelId of modelList) {
+        const definition = getModelDefinition(submittedModelId);
+        const requestedModelId = getCanonicalModelId(submittedModelId);
+        const engineModelId = getEngineModelId(submittedModelId);
+        if (!definition || !requestedModelId || !engineModelId) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({ error: `Unknown model ID: ${submittedModelId}` });
+        }
+        const optimizationParameters = definition.ModelClass.metadata?.optimizationParameters;
+        const hasTunableParameters = Array.isArray(optimizationParameters)
+          ? optimizationParameters.length > 1
+          : Object.keys(optimizationParameters || {}).length > 0;
+        const minTraining = getMinimumTrainingObservations(
+          submittedModelId,
+          seasonalPeriod
+        );
+        const requiredObservations = minTraining
+          + (evaluationConfig.horizon * (hasTunableParameters ? 2 : 1));
+        const observations = observationsBySku.get(skuCode) || 0;
+        const eligible = observations >= requiredObservations;
+        const eligibilityExplanation = eligible
+          ? null
+          : `${definition.id} needs at least ${requiredObservations} observations `
+            + `(${minTraining} training + ${evaluationConfig.horizon} final`
+            + `${hasTunableParameters ? ` + ${evaluationConfig.horizon} tuning` : ''}), `
+            + `but ${skuCode} has ${observations}.`;
+        const eligibility = {
+          eligible,
+          reason: eligible ? null : 'insufficient_observations',
+          explanation: eligibilityExplanation,
+          observations,
+          requiredObservations,
+          minTrainingObservations: minTraining,
+          horizon: evaluationConfig.horizon,
+          requiresTuningHoldout: hasTunableParameters,
+          frequency,
+          seasonalPeriod
+        };
+        const jobHash = optimizationHash && skuList.length === 1 && modelList.length === 1
+          ? optimizationHash
+          : crypto.createHash('sha256').update(JSON.stringify({
+              companyId,
+              datasetId,
+              cycleId,
+              salesZoneId: resolvedSalesZoneId,
+              cycleZoneId: resolvedCycleZoneId,
+              skuCode,
+              requestedModelId,
+              method,
+              parameters: parameters || {},
+              metricWeights: metricWeights || null,
+              cleaningRevision,
+              cleaningSnapshotHash
+            })).digest('hex');
+
+        if (eligible) {
+          const existing = await client.query(
+            `SELECT id, optimization_id, status
+             FROM optimization_jobs
+             WHERE company_id = $1
+               AND optimization_hash = $2
+               AND status IN ('pending', 'running', 'completed')
+             ORDER BY created_at DESC
+             LIMIT 1`,
+            [companyId, jobHash]
+          );
+
+          if (existing.rows.length > 0) {
+            jobsMerged++;
+            jobs.push({ ...existing.rows[0], merged: true });
+            continue;
+          }
+        }
+
+        const optimizationId = crypto.randomUUID();
+        const payload = {
+          sku: skuCode,
+          modelTypes: [engineModelId],
+          requestedModelId,
+          optimizationType: method,
+          datasetId: Number(datasetId),
+          cycleId: Number(cycleId),
+          salesZoneId: resolvedSalesZoneId,
+          cycleZoneId: resolvedCycleZoneId,
+          parameters: parameters || {},
+          metricWeights: metricWeights || null,
+          frequency,
+          seasonalPeriod,
+          cleaningRevision,
+          cleaningSnapshotHash,
+          cleaningSnapshot,
+          cycleConfiguration,
+          evaluationConfig,
+          eligibility,
+          batchTimestamp: batchTimestamp || Date.now()
+        };
+        const result = await client.query(
+          `INSERT INTO optimization_jobs (
+             sku_code, method, dataset_id, sop_cycle_id, sales_zone_id, cycle_zone_id,
+             reason, payload, batch_id, user_id, company_id, status, progress,
+             error, completed_at, optimization_id, optimization_hash
+           ) VALUES (
+             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+             $12, $13, $14, $15, $16, $17
+           )
+           RETURNING id, optimization_id, sku_code, method, status`,
+          [
+            skuCode,
+            method,
+            datasetId,
+            cycleId,
+            resolvedSalesZoneId,
+            resolvedCycleZoneId,
+            reason || null,
+            payload,
+            batchId || optimizationId,
+            userId,
+            companyId,
+            eligible ? 'pending' : 'skipped',
+            eligible ? 0 : 100,
+            eligibilityExplanation,
+            eligible ? null : new Date(),
+            optimizationId,
+            jobHash
+          ]
+        );
+        jobs.push(result.rows[0]);
+        if (eligible) {
+          jobsCreated++;
+        } else {
+          jobsSkipped++;
+        }
+      }
+    }
+
+    await client.query(
+      `UPDATE forecast_cycle_zones
+       SET status = CASE
+             WHEN status = 'finalized' THEN status
+             WHEN EXISTS (
+               SELECT 1
+               FROM optimization_jobs
+               WHERE cycle_zone_id = $1
+                 AND company_id = $2
+                 AND status IN ('pending', 'running')
+             ) THEN 'optimizing'
+             WHEN EXISTS (
+               SELECT 1
+               FROM optimization_jobs
+               WHERE cycle_zone_id = $1
+                 AND company_id = $2
+                 AND status = 'completed'
+             ) THEN 'review'
+             ELSE 'ready'
+           END,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1 AND company_id = $2`,
+      [resolvedCycleZoneId, companyId]
+    );
+
+    await client.query('COMMIT');
+
+    res.status(201).json({
+      success: true,
+      jobs,
+      jobsCreated,
+      jobsSkipped,
+      jobsMerged,
+      optimizationId: jobs.find(job => !job.merged)?.optimization_id || jobs[0]?.optimization_id,
+      message: jobsCreated > 0
+        ? 'Eligible optimization jobs queued; ineligible jobs were recorded as skipped.'
+        : 'No eligible optimization jobs were queued; ineligible jobs were recorded as skipped.'
     });
 
   } catch (err) {
+    await client.query('ROLLBACK');
     console.error('Error creating job:', err);
     res.status(500).json({ error: 'Failed to create job' });
+  } finally {
+    client.release();
   }
 });
 
-export default router; 
+router.post('/clear-completed', authenticateToken, async (req, res) => {
+  try {
+    const params = [req.user.company_id, req.user.id];
+    let datasetFilter = '';
+    if (req.body.datasetId) {
+      params.push(req.body.datasetId);
+      datasetFilter = ` AND dataset_id = $${params.length}`;
+    }
+    if (req.body.cycleId) {
+      params.push(req.body.cycleId);
+      datasetFilter += ` AND sop_cycle_id = $${params.length}`;
+    }
+
+    const result = await pgPool.query(
+      `DELETE FROM optimization_jobs
+       WHERE company_id = $1 AND user_id = $2
+         AND status IN ('completed', 'failed', 'cancelled', 'skipped')
+         ${datasetFilter}`,
+      params
+    );
+    res.json({ success: true, deleted: result.rowCount });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to clear completed jobs' });
+  }
+});
+
+router.post('/reset', authenticateToken, async (req, res) => {
+  try {
+    const params = [req.user.company_id, req.user.id];
+    let datasetFilter = '';
+    if (req.body.datasetId) {
+      params.push(req.body.datasetId);
+      datasetFilter = ` AND dataset_id = $${params.length}`;
+    }
+    if (req.body.cycleId) {
+      params.push(req.body.cycleId);
+      datasetFilter += ` AND sop_cycle_id = $${params.length}`;
+    }
+
+    const result = await pgPool.query(
+      `DELETE FROM optimization_jobs
+       WHERE company_id = $1 AND user_id = $2 ${datasetFilter}`,
+      params
+    );
+    res.json({ success: true, deleted: result.rowCount });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to reset jobs' });
+  }
+});
+
+export default router;

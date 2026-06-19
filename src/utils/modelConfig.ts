@@ -65,11 +65,35 @@ import { ModelConfig } from '@/types/forecast';
 //   }
 // ];
 
-export async function fetchAvailableModels(): Promise<any[]> {
-  const res = await fetch('/api/models');
-  if (!res.ok) throw new Error('Failed to fetch models from backend');
-  const models = await res.json();
-  return models;
+export async function fetchAvailableModels(seasonalPeriod = 12): Promise<any[]> {
+  const res = await fetch(`/api/models?seasonalPeriod=${seasonalPeriod}`, {
+    headers: getModelApiHeaders()
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch models from backend (${res.status})`);
+  }
+
+  const payload = await res.json();
+  return Array.isArray(payload) ? payload : (payload.models || []);
+}
+
+export async function fetchModelRequirements(seasonalPeriod = 12): Promise<Record<string, any>> {
+  const res = await fetch(`/api/models/data-requirements?seasonalPeriod=${seasonalPeriod}`, {
+    headers: getModelApiHeaders()
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch model requirements (${res.status})`);
+  }
+  return res.json();
+}
+
+function getModelApiHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const sessionToken = localStorage.getItem('sessionToken');
+  if (sessionToken) {
+    headers.Authorization = `Bearer ${sessionToken}`;
+  }
+  return headers;
 }
 
 // Helper function to check if a model has optimizable parameters

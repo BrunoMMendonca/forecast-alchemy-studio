@@ -252,6 +252,14 @@ if (mode === 'api') {
   // Mount the field definition routes
   app.use('/api/field-definitions', fieldDefinitionRoutes);
 
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: 'API route not found',
+      method: req.method,
+      path: req.originalUrl
+    });
+  });
+
   // Mount the division routes
   // app.use('/api/divisions', divisionRoutes); // This line is removed as per the new_code
 
@@ -272,4 +280,4 @@ if (mode === 'api') {
 } else {
   console.error(`Unknown mode: ${mode}. Use 'api' or 'worker'.`);
   process.exit(1);
-} 
+}

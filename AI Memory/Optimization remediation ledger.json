@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "scope": "Forecast model and optimization production-readiness",
+  "allowedStatuses": ["pending", "in_progress", "verified", "blocked"],
+  "releaseStatus": "ready",
+  "items": [
+    {
+      "id": "OPT-001",
+      "phase": 1,
+      "topic": "Canonical time axis",
+      "status": "verified",
+      "concern": "Unsorted rows, duplicate dates, missing periods, and irregular frequencies are accepted.",
+      "acceptanceCriteria": [
+        "Rows are sorted by canonical timestamp before evaluation.",
+        "Duplicate SKU-period rows follow an explicit aggregation or rejection policy.",
+        "Missing periods follow an explicit fill policy recorded in the evaluation snapshot.",
+        "Frequency mismatches fail with an actionable error."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-002",
+      "phase": 1,
+      "topic": "Cleaning snapshot boundary",
+      "status": "verified",
+      "concern": "Optimization can read mutable dataset cleaning metadata instead of a frozen cycle-zone snapshot.",
+      "acceptanceCriteria": [
+        "Every job references the cycle-zone cleaning revision used for evaluation.",
+        "Worker input is reconstructed from the frozen cycle-zone snapshot.",
+        "Later cleaning changes cannot alter historical job inputs."
+      ],
+      "verification": ["npm run test:optimization-integration"]
+    },
+    {
+      "id": "OPT-003",
+      "phase": 2,
+      "topic": "Shared rolling-origin evaluator",
+      "status": "verified",
+      "concern": "Models use inconsistent validation protocols.",
+      "acceptanceCriteria": [
+        "Every candidate is evaluated by one central rolling-origin evaluator.",
+        "No model-specific validate method participates in winner selection.",
+        "All candidates use identical folds and horizons."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-004",
+      "phase": 2,
+      "topic": "Unbiased final evaluation",
+      "status": "verified",
+      "concern": "The same holdout is used for parameter tuning, model selection, and reported performance.",
+      "acceptanceCriteria": [
+        "Parameter tuning and final performance reporting use separate temporal folds.",
+        "Reported winner metrics come from folds not used to choose its parameters.",
+        "Evaluation snapshot records fold boundaries."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-005",
+      "phase": 2,
+      "topic": "Horizon-aware validation",
+      "status": "verified",
+      "concern": "Validation horizon varies implicitly with history length.",
+      "acceptanceCriteria": [
+        "Validation horizon is an explicit cycle configuration.",
+        "Fold construction respects the configured forecast horizon.",
+        "Insufficient history produces model-specific eligibility reasons."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-006",
+      "phase": 2,
+      "topic": "Canonical metrics",
+      "status": "verified",
+      "concern": "MAPE is overused and zero-demand periods are handled inconsistently.",
+      "acceptanceCriteria": [
+        "Evaluator reports MAE, RMSE, WAPE, MASE or RMSSE, and bias.",
+        "Zero-demand periods never create undefined or misleading perfect accuracy.",
+        "Metric formulas have fixture-based tests."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-007",
+      "phase": 2,
+      "topic": "Cross-model winner score",
+      "status": "verified",
+      "concern": "Scores normalized independently per job are not comparable across models.",
+      "acceptanceCriteria": [
+        "All model candidates for one SKU are scored in one comparison context.",
+        "A single-configuration model receives no automatic normalization advantage.",
+        "Adversarial fixtures select the genuinely lower-error model."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-008",
+      "phase": 2,
+      "topic": "Business objective",
+      "status": "verified",
+      "concern": "Metric weights lack a stable, interpretable cross-SKU objective.",
+      "acceptanceCriteria": [
+        "Metric weights are validated and versioned in the cycle configuration snapshot.",
+        "Scale-dependent metrics are normalized using training-only scale.",
+        "Optional asymmetric under/over-forecast cost is supported."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-009",
+      "phase": 3,
+      "topic": "Baseline models",
+      "status": "verified",
+      "concern": "Naive and drift baselines are missing.",
+      "acceptanceCriteria": [
+        "Naive and drift models use the canonical registry and evaluator.",
+        "A complex model cannot win unless it beats the configured baseline threshold.",
+        "Baseline performance is persisted with every evaluation."
+      ],
+      "verification": ["npm run test:models", "npm run test:optimization"]
+    },
+    {
+      "id": "OPT-010",
+      "phase": 3,
+      "topic": "Intermittent demand",
+      "status": "verified",
+      "concern": "Intermittent and sparse series are rejected.",
+      "acceptanceCriteria": [
+        "Demand classification identifies intermittent and lumpy series.",
+        "At least Croston SBA or TSB is available for eligible series.",
+        "Intermittent-demand fixtures complete optimization successfully."
+      ],
+      "verification": ["npm run test:models", "npm run test:optimization"]
+    },
+    {
+      "id": "OPT-011",
+      "phase": 3,
+      "topic": "Constant and all-zero demand",
+      "status": "verified",
+      "concern": "Valid constant and all-zero histories fail data validation.",
+      "acceptanceCriteria": [
+        "Constant demand uses a deterministic baseline.",
+        "All-zero demand produces a zero forecast with explicit classification.",
+        "Neither case is reported as an optimizer failure."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-012",
+      "phase": 3,
+      "topic": "Model numerical hardening",
+      "status": "verified",
+      "concern": "Parameter bounds, multiplicative zero handling, and non-finite outputs are incomplete.",
+      "acceptanceCriteria": [
+        "Every model validates parameter bounds before fitting.",
+        "Multiplicative models reject or transform non-positive data explicitly.",
+        "Non-finite predictions or metrics mark a candidate failed.",
+        "Model fixtures cover zeros, negatives, short histories, and extreme values."
+      ],
+      "verification": ["npm run test:models"]
+    },
+    {
+      "id": "OPT-013",
+      "phase": 3,
+      "topic": "Prediction uncertainty",
+      "status": "verified",
+      "concern": "Forecasts have no calibrated uncertainty intervals.",
+      "acceptanceCriteria": [
+        "Forecast contract supports lower and upper intervals.",
+        "Models without analytic intervals use a documented residual method.",
+        "Coverage is evaluated and stored."
+      ],
+      "verification": ["npm run test:optimization"]
+    },
+    {
+      "id": "OPT-014",
+      "phase": 4,
+      "topic": "Cooperative cancellation",
+      "status": "verified",
+      "concern": "Cancelled running jobs continue computing and may finish as completed.",
+      "acceptanceCriteria": [
+        "Worker checks cancellation between folds and parameter candidates.",
+        "Cancelled jobs cannot write results or forecasts.",
+        "Cancellation integration test proves terminal cancelled state."
+      ],
+      "verification": ["npm run test:optimization-integration"]
+    },
+    {
+      "id": "OPT-015",
+      "phase": 4,
+      "topic": "Pause semantics",
+      "status": "verified",
+      "concern": "Pause changes database status but does not pause worker execution.",
+      "acceptanceCriteria": [
+        "Pause is either implemented with resumable checkpoints or removed from the API and UI.",
+        "The user-facing behavior matches actual worker behavior."
+      ],
+      "verification": ["npm run test:optimization-integration"]
+    },
+    {
+      "id": "OPT-016",
+      "phase": 4,
+      "topic": "Atomic job completion",
+      "status": "verified",
+      "concern": "Forecast, optimization result, and job completion writes are not transactional.",
+      "acceptanceCriteria": [
+        "Result, winner forecast, and completed status commit atomically.",
+        "A forecast write failure leaves the job failed and no partial winner state.",
+        "Retry is idempotent."
+      ],
+      "verification": ["npm run test:optimization-integration"]
+    },
+    {
+      "id": "OPT-017",
+      "phase": 4,
+      "topic": "Resource budgets and concurrency",
+      "status": "verified",
+      "concern": "Searches have no candidate, runtime, memory, or per-company concurrency budgets.",
+      "acceptanceCriteria": [
+        "Each optimizer request has explicit candidate and runtime limits.",
+        "Per-company and global concurrency limits are enforced.",
+        "Timeouts produce a distinct terminal status or actionable failure.",
+        "Worker crash recovery returns abandoned running jobs to a safe state."
+      ],
+      "verification": ["npm run test:optimization-integration"]
+    },
+    {
+      "id": "OPT-018",
+      "phase": 4,
+      "topic": "Security and legacy removal",
+      "status": "verified",
+      "concern": "Legacy client-writable result APIs and duplicate utilities remain.",
+      "acceptanceCriteria": [
+        "Only authenticated worker-owned code can persist optimization results.",
+        "Request-supplied company ownership is never trusted.",
+        "Legacy optimizer writers and dead AI optimization code are removed.",
+        "Tenant-isolation tests reject cross-company access."
+      ],
+      "verification": [
+        "npm run test:optimization-integration",
+        "npm run test:optimization-security"
+      ]
+    },
+    {
+      "id": "OPT-019",
+      "phase": 5,
+      "topic": "Persistent model selection",
+      "status": "verified",
+      "concern": "Selected method and manual parameters are not persisted per cycle-zone and SKU as documented.",
+      "acceptanceCriteria": [
+        "Grid, manual, and future optimizer parameter sets persist independently.",
+        "Selected model and method persist per cycle-zone and SKU.",
+        "New optimization changes selections only according to documented inheritance rules.",
+        "Manual overrides preserve user, timestamp, and reason."
+      ],
+      "verification": [
+        "npm run test:optimization-integration",
+        "npm run test:model-selections"
+      ]
+    },
+    {
+      "id": "OPT-020",
+      "phase": 5,
+      "topic": "ML-ready optimizer contract",
+      "status": "verified",
+      "concern": "Future machine-learning models lack artifact, feature, reproducibility, and search interfaces.",
+      "acceptanceCriteria": [
+        "Model contract separates fit, predict, serialize, deserialize, and capability metadata.",
+        "Optimizer strategy supports grid now and random or Bayesian search later.",
+        "Feature schema, exogenous-data availability, random seed, code version, and artifact reference are snapshotted.",
+        "ML models can be added without changing job, evaluation, or result API contracts."
+      ],
+      "verification": ["npm run test:models", "npm run test:optimization"]
+    },
+    {
+      "id": "OPT-021",
+      "phase": 6,
+      "topic": "Migration and historical compatibility",
+      "status": "verified",
+      "concern": "Existing jobs, results, forecasts, and selections require additive migration.",
+      "acceptanceCriteria": [
+        "Migration preserves historical outputs as immutable legacy evaluations.",
+        "New reads distinguish legacy and canonical evaluation versions.",
+        "Migration is idempotent and tested against a representative database snapshot."
+      ],
+      "verification": ["npm run test:optimization-migration"]
+    },
+    {
+      "id": "OPT-022",
+      "phase": 6,
+      "topic": "Production release gate",
+      "status": "verified",
+      "concern": "No single gate proves all optimization concerns are closed.",
+      "acceptanceCriteria": [
+        "Every ledger item is verified.",
+        "Model, optimization, integration, migration, tenant-isolation, lint, and build gates pass.",
+        "An end-to-end cycle-zone optimization produces reproducible winner metrics and one winner forecast."
+      ],
+      "verification": ["npm run test:optimization-release"]
+    }
+  ]
+}

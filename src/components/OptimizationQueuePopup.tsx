@@ -7,6 +7,7 @@ interface OptimizationQueuePopupProps {
   onOpenChange: (isOpen: boolean) => void;
   currentDataset?: {
     datasetId?: number;
+    cycleId?: number;
     filename?: string;
     name?: string;
   } | null;
@@ -29,6 +30,7 @@ export const OptimizationQueuePopup: React.FC<OptimizationQueuePopupProps> = ({
       isOpen={isOpen} 
       onOpenChange={onOpenChange}
       datasetId={currentDataset?.datasetId}
+      cycleId={currentDataset?.cycleId}
     />
   );
-}; 
+};

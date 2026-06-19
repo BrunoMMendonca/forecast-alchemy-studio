@@ -24,15 +24,15 @@ function debugQuery(query, params) {
 }
 
 // Helper function to create a new dataset (updated for cluster-based)
-export async function createDataset(companyId, divisionId, clusterId, name, filePath, createdBy, metadata, sopCycleId = null) {
+export async function createDataset(companyId, divisionId, clusterId, name, filePath, createdBy, metadata) {
   const query = `
-    INSERT INTO datasets (company_id, division_id, cluster_id, name, file_path, dataset_hash, created_by, metadata, sop_cycle_id)
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    INSERT INTO datasets (company_id, division_id, cluster_id, name, file_path, dataset_hash, created_by, metadata)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
     RETURNING id
   `;
   const datasetHash = metadata?.csvHash || null;
   const result = await pgPool.query(query, [
-    companyId, divisionId, clusterId, name, filePath, datasetHash, createdBy, metadata, sopCycleId
+    companyId, divisionId, clusterId, name, filePath, datasetHash, createdBy, metadata
   ]);
   return result.rows[0].id;
 }
@@ -76,7 +76,7 @@ export async function insertTimeSeriesData(datasetId, timeSeriesRows, companyId)
 // Helper function to get time series data for a dataset and SKU (updated)
 export async function getTimeSeriesData(datasetId, skuCode = null) {
   let query = `
-    SELECT tsd.sku_code, tsd.date, tsd.value, s.id as sku_id
+    SELECT tsd.sku_code, tsd.date::text AS date, tsd.value, s.id as sku_id
     FROM time_series_data tsd
     JOIN skus s ON tsd.sku_id = s.id
     WHERE tsd.dataset_id = $1
@@ -99,16 +99,14 @@ export async function getTimeSeriesData(datasetId, skuCode = null) {
 export async function getDatasetMetadata(datasetId) {
   const query = `
     SELECT d.id, d.name, d.file_path, d.metadata, d.uploaded_at, d.status, d.source_type,
-           d.company_id, d.division_id, d.cluster_id, d.sop_cycle_id,
+           d.company_id, d.division_id, d.cluster_id,
            c.name as company_name,
            div.name as division_name,
-           cl.name as cluster_name,
-           sc.name as sop_cycle_name
+           cl.name as cluster_name
     FROM datasets d
     JOIN companies c ON d.company_id = c.id
     LEFT JOIN divisions div ON d.division_id = div.id
     LEFT JOIN clusters cl ON d.cluster_id = cl.id
-    LEFT JOIN sop_cycles sc ON d.sop_cycle_id = sc.id
     WHERE d.id = $1
   `;
   const result = await pgPool.query(query, [datasetId]);
@@ -119,16 +117,14 @@ export async function getDatasetMetadata(datasetId) {
 export async function getDatasets(companyId, divisionId = null, clusterId = null) {
   let query = `
     SELECT d.id, d.name, d.file_path, d.dataset_hash, d.metadata, d.uploaded_at, d.status, d.source_type,
-           d.company_id, d.division_id, d.cluster_id, d.sop_cycle_id,
+           d.company_id, d.division_id, d.cluster_id,
            c.name as company_name,
            div.name as division_name,
-           cl.name as cluster_name,
-           sc.name as sop_cycle_name
+           cl.name as cluster_name
     FROM datasets d
     JOIN companies c ON d.company_id = c.id
     LEFT JOIN divisions div ON d.division_id = div.id
     LEFT JOIN clusters cl ON d.cluster_id = cl.id
-    LEFT JOIN sop_cycles sc ON d.sop_cycle_id = sc.id
     WHERE d.company_id = $1
   `;
   let params = [companyId];
@@ -153,7 +149,7 @@ export async function getDatasets(companyId, divisionId = null, clusterId = null
 export async function findDatasetByHash(companyId, datasetHash, clusterId = null) {
   let query = `
     SELECT d.id, d.name, d.file_path, d.dataset_hash, d.metadata, d.uploaded_at, d.status, d.source_type,
-           d.company_id, d.division_id, d.cluster_id, d.sop_cycle_id,
+           d.company_id, d.division_id, d.cluster_id,
            c.name as company_name,
            div.name as division_name,
            cl.name as cluster_name
@@ -221,7 +217,7 @@ export async function getOrCreateSku(companyId, skuCode, divisionId = null) {
 // Helper function to get divisions for a company
 export async function getDivisions(companyId) {
   const query = `
-    SELECT id, name, description, is_active, created_at
+    SELECT id, name, description, industry, is_active, created_at, updated_at
     FROM divisions
     WHERE company_id = $1 AND is_active = true
     ORDER BY name

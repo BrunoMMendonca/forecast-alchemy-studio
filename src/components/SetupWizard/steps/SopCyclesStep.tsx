@@ -7,7 +7,7 @@ import { Textarea } from '../../ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select';
 import { Badge } from '../../ui/badge';
 import { Switch } from '../../ui/switch';
-import { Calendar, Clock, Building2, Settings, Loader2, Plus, X, CalendarDays, Info } from 'lucide-react';
+import { Calendar, Clock, Building2, Settings, Plus, X, CalendarDays, Info } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover';
 import { Calendar as CalendarComponent } from '../../ui/calendar';
 import { format, addDays, isSameDay, parseISO } from 'date-fns';
@@ -29,6 +29,7 @@ interface SopCycleConfig {
   id?: number;
   companyId: number;
   divisionId?: number; // null for company-wide
+  divisionName?: string;
   frequency: 'weekly' | 'monthly' | 'quarterly' | 'yearly';
   startDay: number; // 1-31 for monthly, 1-7 for weekly (Monday=1)
   startMonth?: number; // 1-12 for quarterly/yearly
@@ -43,6 +44,7 @@ interface SopCycleConfig {
     };
     cutOffPeriod: {
       useWorkingDays: boolean; // Whether to use working days for cut-off period
+      enabled?: boolean;
     };
   };
   
@@ -84,12 +86,9 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
   // Connect to Zustand store
   const {
     sopCycleConfigs,
-    isLoadingSopCycleConfigs,
     createSopCycleConfig,
-    updateSopCycleConfig,
     loadSopCycleConfigs,
-    sopCycleConfig,
-    setSopCycleConfig
+    sopCycleConfig
   } = useSetupWizardStore();
 
   // Default configuration
@@ -119,7 +118,6 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
     }
   };
 
-  const [sopConfigs, setSopConfigs] = useState<SopCycleConfig[]>([]);
   const [selectedConfig, setSelectedConfig] = useState<SopCycleConfig | null>(
     sopCycleConfig ? {
       ...sopCycleConfig,
@@ -127,7 +125,6 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
       isActive: true
     } : defaultConfig
   );
-  const [isCreatingConfig, setIsCreatingConfig] = useState(false);
   const [previewCycles, setPreviewCycles] = useState<any[]>([]);
   
   // Holiday management state
@@ -146,29 +143,64 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
   
   // Track whether division-specific mode is selected (separate from divisionId)
   const [isDivisionSpecificMode, setIsDivisionSpecificMode] = useState(false);
+  const cadenceEditorDisabled = isDivisionSpecificMode && !selectedDivisionForSop;
+
+  const cloneConfig = useCallback((
+    config: SopCycleConfig,
+    scope: { divisionId?: number; divisionName?: string } = {}
+  ): SopCycleConfig => ({
+    ...config,
+    divisionId: scope.divisionId,
+    divisionName: scope.divisionName,
+    workingDaysSettings: {
+      startDate: { ...config.workingDaysSettings.startDate },
+      cutOffPeriod: { ...config.workingDaysSettings.cutOffPeriod },
+    },
+    workingDaysConfig: config.workingDaysConfig ? {
+      ...config.workingDaysConfig,
+      holidays: [...(config.workingDaysConfig.holidays || [])],
+      holidayObjects: (config.workingDaysConfig.holidayObjects || []).map(holiday => ({ ...holiday })),
+    } : undefined,
+  }), []);
+
+  const getCompanyConfig = useCallback(() => {
+    const stored = sopCycleConfigs.find(config => !config.divisionId && !config.divisionName);
+    if (stored) return cloneConfig(stored as SopCycleConfig);
+    if (sopCycleConfig && !sopCycleConfig.divisionId) {
+      return cloneConfig({ ...defaultConfig, ...sopCycleConfig } as SopCycleConfig);
+    }
+    return cloneConfig(defaultConfig);
+  }, [cloneConfig, defaultConfig, sopCycleConfig, sopCycleConfigs]);
 
   // Division selection handlers
   const handleDivisionSelect = (division: any) => {
     setSelectedDivisionForSop(division.name);
-    // Update the selected config with the division ID
     const divisionId = division.id || divisions.find(d => d.name === division.name)?.id;
-    if (divisionId) {
-      setSelectedConfig(prev => prev ? { ...prev, divisionId } : { ...defaultConfig, divisionId });
-    }
+    const stored = sopCycleConfigs.find(config =>
+      (divisionId && config.divisionId === divisionId)
+      || (!divisionId && config.divisionName === division.name)
+    );
+    const base = stored
+      ? stored as SopCycleConfig
+      : getCompanyConfig();
+    const nextConfig = cloneConfig(base, { divisionId, divisionName: division.name });
+    setSelectedConfig(nextConfig);
+    setEnableCutOffPeriod(nextConfig.workingDaysSettings.cutOffPeriod.enabled !== false);
     console.log('Selected division for S&OP configuration:', division.name, 'ID:', divisionId);
   };
 
   const handleClearDivisionSelection = () => {
     setSelectedDivisionForSop(null);
-    // Clear division from selected config (make it company-wide)
-    setSelectedConfig(prev => prev ? { ...prev, divisionId: undefined } : { ...defaultConfig, divisionId: undefined });
+    setSelectedConfig(null);
     console.log('Cleared division selection for S&OP configuration');
   };
 
   // Sync selectedDivisionForSop with selectedConfig.divisionId
   useEffect(() => {
-    if (selectedConfig?.divisionId) {
-      const division = divisions.find(d => d.id === selectedConfig.divisionId);
+    if (selectedConfig?.divisionId || selectedConfig?.divisionName) {
+      const division = divisions.find(d =>
+        d.id === selectedConfig.divisionId || d.name === selectedConfig.divisionName
+      );
       if (division) {
         setSelectedDivisionForSop(division.name);
         setIsDivisionSpecificMode(true);
@@ -176,12 +208,42 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
     } else if (!isDivisionSpecificMode) {
       setSelectedDivisionForSop(null);
     }
-  }, [selectedConfig?.divisionId, divisions, isDivisionSpecificMode]);
+  }, [selectedConfig?.divisionId, selectedConfig?.divisionName, divisions, isDivisionSpecificMode]);
 
   // Load S&OP configs from store
   useEffect(() => {
     loadSopCycleConfigs();
   }, [loadSopCycleConfigs]);
+
+  useEffect(() => {
+    if (isDivisionSpecificMode || sopCycleConfigs.length === 0) return;
+    const companyConfig = sopCycleConfigs.find(config => !config.divisionId && !config.divisionName);
+    if (!companyConfig) return;
+    const nextConfig = cloneConfig(companyConfig as SopCycleConfig);
+    setSelectedConfig(nextConfig);
+    setEnableCutOffPeriod(nextConfig.workingDaysSettings.cutOffPeriod.enabled !== false);
+  }, [cloneConfig, isDivisionSpecificMode, sopCycleConfigs]);
+
+  useEffect(() => {
+    if (!selectedConfig || cadenceEditorDisabled) return;
+    const timer = window.setTimeout(() => {
+      createSopCycleConfig({
+        ...selectedConfig,
+        workingDaysSettings: {
+          ...selectedConfig.workingDaysSettings,
+          cutOffPeriod: {
+            ...selectedConfig.workingDaysSettings.cutOffPeriod,
+            enabled: enableCutOffPeriod,
+          },
+        },
+        dayType: 'regular',
+        autoGenerate: true,
+        generateFromDate: new Date().toISOString().split('T')[0],
+        generateCount: 12,
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [cadenceEditorDisabled, createSopCycleConfig, enableCutOffPeriod, selectedConfig]);
 
   // Initialize selectedConfig from store or use default
   useEffect(() => {
@@ -961,10 +1023,10 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
         <CardHeader>
           <CardTitle className="flex items-center gap-3">
             <Calendar className="h-6 w-6 text-blue-600" />
-            S&OP Cycle Configuration
+            Planning cadence
           </CardTitle>
           <p className="text-gray-600 dark:text-gray-400">
-            Configure automatic S&OP cycle generation with frequency, cut-off periods, and division-specific settings
+            Configure the company planning default and optional division-specific overrides. Actual cycles are created later in the forecast workspace.
           </p>
         </CardHeader>
         <CardContent className="space-y-8">
@@ -993,7 +1055,9 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
                         checked={!isDivisionSpecificMode}
                         onChange={() => {
                           setIsDivisionSpecificMode(false);
-                          setSelectedConfig(prev => prev ? { ...prev, divisionId: undefined } : defaultConfig);
+                          const nextConfig = getCompanyConfig();
+                          setSelectedConfig(nextConfig);
+                          setEnableCutOffPeriod(nextConfig.workingDaysSettings.cutOffPeriod.enabled !== false);
                           setSelectedDivisionForSop(null);
                         }}
                         className="text-blue-600"
@@ -1011,9 +1075,7 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
                         checked={isDivisionSpecificMode}
                         onChange={() => {
                           setIsDivisionSpecificMode(true);
-                          // When switching to division-specific, don't set a specific division ID
-                          // Let the user select from the cards
-                          setSelectedConfig(prev => prev ? { ...prev, divisionId: undefined } : { ...defaultConfig, divisionId: undefined });
+                          setSelectedConfig(null);
                           setSelectedDivisionForSop(null);
                         }}
                         className="text-blue-600"
@@ -1041,6 +1103,7 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
                       onClearDivisionSelection={handleClearDivisionSelection}
                       isWithoutDivisionColumn={false}
                       showClearButton={true}
+                      context="cadence"
                     />
                     
                     {/* Show selected division status */}
@@ -1060,10 +1123,21 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
                   </div>
                 )}
 
+                {cadenceEditorDisabled && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                    Select a division above before editing its cadence.
+                  </div>
+                )}
+
                 {/* Frequency Selection */}
+                <fieldset
+                  disabled={cadenceEditorDisabled}
+                  className={cadenceEditorDisabled ? 'space-y-4 opacity-50' : 'space-y-4'}
+                >
                 <div>
                   <Label htmlFor="frequency">Cycle Frequency</Label>
                   <Select 
+                    disabled={cadenceEditorDisabled}
                     value={selectedConfig?.frequency || 'monthly'}
                     onValueChange={(value) => {
                       const newConfig = {
@@ -1158,6 +1232,7 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
                     <div>
                       <Label htmlFor="start-month">Start Month</Label>
                       <Select 
+                        disabled={cadenceEditorDisabled}
                         value={selectedConfig?.startMonth?.toString() || '1'} 
                         onValueChange={(value) => setSelectedConfig(prev => prev ? { ...prev, startMonth: parseInt(value) } : { ...defaultConfig, startMonth: parseInt(value) })}
                       >
@@ -1260,6 +1335,7 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
                     </div>
                   </div>
                 )}
+                </fieldset>
               </div>
             </div>
             
@@ -1270,7 +1346,7 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
                 Cycle Preview
               </h3>
               
-              {selectedConfig ? (
+              {!cadenceEditorDisabled && selectedConfig ? (
             <div className="space-y-4">
                   <div className="p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
                     <h4 className="font-medium text-blue-900 dark:text-blue-100 mb-2">
@@ -1335,60 +1411,8 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
             </div>
           </div>
 
-          {/* Create Configuration Button */}
-          <div className="flex justify-end pt-6 border-t border-gray-200">
-            <Button
-              onClick={async () => {
-                // Validate division selection for division-specific config
-                if (isDivisionSpecificMode && !selectedDivisionForSop) {
-                  toast.error('Please select a division for division-specific S&OP configuration');
-                  return;
-                }
-                
-                // Validate required fields
-                if (!selectedConfig?.frequency || !selectedConfig?.startDay) {
-                  toast.error('Please fill in all required fields');
-                  return;
-                }
-                
-                try {
-                  setIsCreatingConfig(true);
-                  // Prepare config with all required properties
-                  const configToCreate = {
-                    ...selectedConfig,
-                    dayType: 'regular' as const,
-                    autoGenerate: true,
-                    generateFromDate: new Date().toISOString().split('T')[0],
-                    generateCount: 12
-                  };
-                  await createSopCycleConfig(configToCreate);
-                  toast.success('S&OP cycle configuration created successfully');
-                  
-                  // Reset form
-                  setSelectedConfig(defaultConfig);
-                  setSelectedDivisionForSop(null);
-                } catch (error) {
-                  console.error('Error creating S&OP configuration:', error);
-                  toast.error('Failed to create S&OP configuration');
-                } finally {
-                  setIsCreatingConfig(false);
-                }
-              }}
-              disabled={isCreatingConfig || !selectedConfig}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
-            >
-              {isCreatingConfig ? (
-                <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  Creating Configuration...
-                </>
-              ) : (
-                <>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Create S&OP Configuration
-                </>
-              )}
-            </Button>
+          <div className="border-t border-gray-200 pt-4 text-right text-sm text-gray-500">
+            Cadence changes are saved automatically.
           </div>
 
           {/* Working Days Configuration Popup */}
@@ -1397,4 +1421,4 @@ export const SopCyclesStep: React.FC<SopCyclesStepProps> = ({
       </Card>
     </div>
   );
-}; 
+};

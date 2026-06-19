@@ -1,0 +1,172 @@
+{
+  "version": 1,
+  "scope": "Forecast Alchemy production-readiness priorities",
+  "allowedStatuses": ["pending", "in_progress", "verified", "blocked"],
+  "releaseStatus": "blocked",
+  "items": [
+    {
+      "id": "PRD-001",
+      "priority": 1,
+      "topic": "Commit and review current branch",
+      "status": "in_progress",
+      "acceptanceCriteria": [
+        "All existing changes are reviewed for accidental deletion, secrets, schema drift, and broken tests.",
+        "The release gate passes from the committed baseline.",
+        "The baseline commit hash is recorded in this ledger."
+      ],
+      "verification": ["npm run test:production-ledger", "npm run test:optimization-release"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-002",
+      "priority": 2,
+      "topic": "Autosaved override-reason dialog",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "No production UI uses window.prompt for override reasons.",
+        "Manual override reasons are edited in an accessible dialog.",
+        "Draft reasons autosave with visible saving, saved, and error states.",
+        "Selections preserve user, timestamp, and reason."
+      ],
+      "verification": ["npm run test:override-dialog", "npm run build"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-003",
+      "priority": 3,
+      "topic": "Retire legacy organization and dataset lineage",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "Migration validation proves sales zones, assignments, sources, versions, cycles, jobs, forecasts, and finalizations are complete.",
+        "Runtime code no longer reads or writes clusters, cluster_id, sop_cycle_datasets, parent_dataset_id, or obsolete lineage columns.",
+        "An additive retirement migration removes legacy structures safely.",
+        "Fresh schema and upgraded schema converge."
+      ],
+      "verification": ["npm run test:legacy-retirement", "npm run test:organization-workflow"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-004",
+      "priority": 4,
+      "topic": "Browser end-to-end forecast workflow",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "A browser test covers upload, cleaning approval, optimization, model selection, and zone finalization.",
+        "The test uses an isolated tenant fixture and cleans up after itself.",
+        "Screenshots, traces, and videos are retained on failure.",
+        "The test runs headlessly in CI."
+      ],
+      "verification": ["npm run test:e2e"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-005",
+      "priority": 5,
+      "topic": "Pull-request release gate",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "Every pull request runs ledger validation, migrations, unit/integration tests, E2E tests, lint, and production build.",
+        "PostgreSQL and required services are reproducible in CI.",
+        "Failed gates block merge.",
+        "Workflow concurrency cancels superseded runs."
+      ],
+      "verification": ["npm run test:ci-config"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-006",
+      "priority": 6,
+      "topic": "Operational monitoring and alerts",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "Metrics expose queue depth, status counts, runtime, memory, worker concurrency, and stale leases.",
+        "Health endpoints distinguish liveness from readiness.",
+        "Alert rules cover failed-job rate, queue age, stale leases, memory pressure, and unavailable workers.",
+        "Metrics and alerts have executable tests."
+      ],
+      "verification": ["npm run test:monitoring"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-007",
+      "priority": 7,
+      "topic": "Large-company benchmark and synthetic CSV",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "A deterministic generator derives shape and fields from CSV example 1.csv.",
+        "Generated fixtures support thousands of SKUs, multiple divisions/zones, long histories, lifecycle, and external features.",
+        "Benchmarks cover import, queue creation, multiple workers, and seasonal models.",
+        "Results include throughput, p50/p95 runtime, peak memory, failures, and reproducible parameters."
+      ],
+      "verification": ["npm run benchmark:generate", "npm run benchmark:large-company"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-008",
+      "priority": 8,
+      "topic": "Model diagnostics UI",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "Review UI displays residuals, bias, interval coverage, backtest folds, and baseline comparison.",
+        "Diagnostics come from persisted canonical evaluation snapshots.",
+        "Missing diagnostics degrade clearly rather than fabricating values.",
+        "API and UI behavior are covered by tests."
+      ],
+      "verification": ["npm run test:model-diagnostics", "npm run build"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-009",
+      "priority": 9,
+      "topic": "External-feature support",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "Promotions, prices, holidays, stockouts, and generic future features have an authenticated tenant-scoped data contract.",
+        "Feature values carry availability timestamps and are excluded when unavailable at a forecast origin.",
+        "Training and inference use identical feature schemas.",
+        "Backtests prove no future-information leakage."
+      ],
+      "verification": ["npm run test:external-features"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-010",
+      "priority": 10,
+      "topic": "Production ML artifact storage",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "Model artifacts use a storage abstraction with local and object-storage implementations.",
+        "Database snapshots store immutable artifact references, checksums, size, format, and lineage rather than artifact payloads.",
+        "Artifact writes are atomic and tenant scoped.",
+        "Retention, missing-artifact, and checksum-failure behavior are tested."
+      ],
+      "verification": ["npm run test:artifact-storage"],
+      "evidence": [],
+      "commits": []
+    },
+    {
+      "id": "PRD-011",
+      "priority": 11,
+      "topic": "Frontend code splitting and bundle budget",
+      "status": "pending",
+      "acceptanceCriteria": [
+        "Major routes and heavy forecasting surfaces load lazily.",
+        "Vendor chunks are deterministic and cacheable.",
+        "Initial JavaScript meets an enforced bundle budget.",
+        "Loading and error states are covered by browser tests."
+      ],
+      "verification": ["npm run test:bundle-budget", "npm run build"],
+      "evidence": [],
+      "commits": []
+    }
+  ]
+}

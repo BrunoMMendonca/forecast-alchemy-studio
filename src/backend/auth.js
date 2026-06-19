@@ -31,7 +31,9 @@ export const authenticateToken = async (req, res, next) => {
 
     // Get user details
     const userResult = await pgPool.query(
-      'SELECT id, username, email, first_name, last_name, company_id, is_active FROM users WHERE id = $1',
+      `SELECT id, username, email, first_name, last_name, company_id,
+              is_super_admin, is_active
+       FROM users WHERE id = $1`,
       [decoded.userId]
     );
 
@@ -53,6 +55,11 @@ export const requireRole = (allowedRoles) => {
     try {
       const userId = req.user.id;
       const companyId = req.user.company_id;
+
+      if (req.user.is_super_admin) {
+        req.userRoles = [{ role_type: 'super_admin', division_id: null, cluster_id: null }];
+        return next();
+      }
 
       if (!companyId) {
         return res.status(403).json({ error: 'User not associated with any company' });
@@ -102,6 +109,8 @@ export const requireDivisionAccess = (divisionId) => {
       const userId = req.user.id;
       const companyId = req.user.company_id;
 
+      if (req.user.is_super_admin) return next();
+
       // Company admins have access to all divisions
       const companyAdminCheck = await pgPool.query(
         'SELECT 1 FROM user_roles WHERE user_id = $1 AND company_id = $2 AND role_type = $3 AND is_active = true',
@@ -136,6 +145,8 @@ export const requireClusterAccess = (clusterId) => {
     try {
       const userId = req.user.id;
       const companyId = req.user.company_id;
+
+      if (req.user.is_super_admin) return next();
 
       // Company admins have access to all clusters
       const companyAdminCheck = await pgPool.query(
@@ -186,6 +197,8 @@ export const requireCompanyOwner = async (req, res, next) => {
   try {
     const userId = req.user.id;
     const companyId = req.user.company_id;
+
+    if (req.user.is_super_admin) return next();
 
     const result = await pgPool.query(
       'SELECT role_type FROM user_roles WHERE user_id = $1 AND company_id = $2 AND is_active = true',
@@ -322,7 +335,9 @@ export const verifyRegistration = async (token) => {
 export const loginUser = async (email, password) => {
   // Find user
   const userResult = await pgPool.query(
-    'SELECT id, username, email, password_hash, first_name, last_name, company_id, is_active, login_attempts, locked_until FROM users WHERE email = $1',
+    `SELECT id, username, email, password_hash, first_name, last_name,
+            company_id, is_super_admin, is_active, login_attempts, locked_until
+     FROM users WHERE email = $1`,
     [email]
   );
 
@@ -386,7 +401,8 @@ export const loginUser = async (email, password) => {
       email: user.email,
       first_name: user.first_name,
       last_name: user.last_name,
-      company_id: user.company_id
+      company_id: user.company_id,
+      is_super_admin: user.is_super_admin
     },
     sessionToken,
     refreshToken

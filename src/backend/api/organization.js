@@ -110,9 +110,9 @@ async function checkClusterDataUsage(clusterId) {
 }
 
 // Get divisions for a company
-router.get('/divisions', async (req, res) => {
+router.get('/divisions', authenticateToken, async (req, res) => {
   try {
-    const companyId = parseInt(req.query.companyId) || 1; // Default to company 1 for now
+    const companyId = req.user.company_id;
     const divisions = await getDivisions(companyId);
     res.json(divisions);
   } catch (error) {
@@ -130,10 +130,10 @@ router.get('/divisions/active', authenticateToken, async (req, res) => {
              is_active, deleted_at, deleted_by,
              created_at, updated_at
       FROM divisions 
-      WHERE is_active = true
+      WHERE company_id = $1 AND is_active = true
       ORDER BY name
     `;
-    const result = await client.query(query);
+    const result = await client.query(query, [req.user.company_id]);
     res.json({ divisions: result.rows });
   } catch (error) {
     console.error('Error fetching divisions:', error);
@@ -154,11 +154,11 @@ router.get('/divisions/inactive', authenticateToken, async (req, res) => {
              created_at, updated_at,
              'Unknown User' as deleted_by_username
       FROM divisions
-      WHERE is_active = false
+      WHERE company_id = $1 AND is_active = false
       ORDER BY deleted_at DESC
     `;
     
-    const result = await client.query(query);
+    const result = await client.query(query, [req.user.company_id]);
     console.log(`Found ${result.rows.length} inactive divisions`);
     res.json({ divisions: result.rows });
   } catch (error) {
@@ -180,8 +180,8 @@ router.delete('/divisions/:id', authenticateToken, async (req, res) => {
     await client.query('BEGIN');
     
     // Check if division exists
-    const divisionQuery = 'SELECT * FROM divisions WHERE id = $1';
-    const divisionResult = await client.query(divisionQuery, [id]);
+    const divisionQuery = 'SELECT * FROM divisions WHERE id = $1 AND company_id = $2';
+    const divisionResult = await client.query(divisionQuery, [id, req.user.company_id]);
     
     if (divisionResult.rows.length === 0) {
       await client.query('ROLLBACK');
@@ -277,8 +277,8 @@ router.put('/divisions/:id/restore', authenticateToken, async (req, res) => {
     await client.query('BEGIN');
     
     // Check if division exists and is deleted
-    const divisionQuery = 'SELECT * FROM divisions WHERE id = $1';
-    const divisionResult = await client.query(divisionQuery, [id]);
+    const divisionQuery = 'SELECT * FROM divisions WHERE id = $1 AND company_id = $2';
+    const divisionResult = await client.query(divisionQuery, [id, req.user.company_id]);
     
     if (divisionResult.rows.length === 0) {
       await client.query('ROLLBACK');
@@ -331,9 +331,9 @@ router.get('/divisions/:id/usage', authenticateToken, async (req, res) => {
 });
 
 // Get clusters for a company
-router.get('/clusters', async (req, res) => {
+router.get('/clusters', authenticateToken, async (req, res) => {
   try {
-    const companyId = parseInt(req.query.companyId) || 1; // Default to company 1 for now
+    const companyId = req.user.company_id;
     const clusters = await getClusters(companyId);
     res.json(clusters);
   } catch (error) {
@@ -369,8 +369,8 @@ router.delete('/clusters/:id', authenticateToken, async (req, res) => {
     await client.query('BEGIN');
     
     // Check if cluster exists
-    const clusterQuery = 'SELECT * FROM clusters WHERE id = $1';
-    const clusterResult = await client.query(clusterQuery, [id]);
+    const clusterQuery = 'SELECT * FROM clusters WHERE id = $1 AND company_id = $2';
+    const clusterResult = await client.query(clusterQuery, [id, req.user.company_id]);
     
     if (clusterResult.rows.length === 0) {
       await client.query('ROLLBACK');
@@ -460,8 +460,8 @@ router.put('/clusters/:id/restore', authenticateToken, async (req, res) => {
     await client.query('BEGIN');
     
     // Check if cluster exists
-    const clusterQuery = 'SELECT * FROM clusters WHERE id = $1';
-    const clusterResult = await client.query(clusterQuery, [id]);
+    const clusterQuery = 'SELECT * FROM clusters WHERE id = $1 AND company_id = $2';
+    const clusterResult = await client.query(clusterQuery, [id, req.user.company_id]);
     
     if (clusterResult.rows.length === 0) {
       await client.query('ROLLBACK');
@@ -499,9 +499,9 @@ router.put('/clusters/:id/restore', authenticateToken, async (req, res) => {
 });
 
 // Get S&OP cycles for a company
-router.get('/sop-cycles', async (req, res) => {
+router.get('/sop-cycles', authenticateToken, async (req, res) => {
   try {
-    const companyId = parseInt(req.query.companyId) || 1; // Default to company 1 for now
+    const companyId = req.user.company_id;
     const sopCycles = await getSopCycles(companyId);
     res.json(sopCycles);
   } catch (error) {
@@ -510,11 +510,47 @@ router.get('/sop-cycles', async (req, res) => {
   }
 });
 
-// Get user roles for a company
-router.get('/user-roles', async (req, res) => {
+// Get the current planning-cadence template for the company default and each
+// division override. Older rows may contain one record per frequency, so pick
+// the most recently updated record for each scope.
+router.get('/planning-cadence-configs', authenticateToken, async (req, res) => {
   try {
-    const companyId = parseInt(req.query.companyId) || 1; // Default to company 1 for now
-    const userRoles = await getUserRoles(companyId);
+    const result = await pgPool.query(
+      `SELECT DISTINCT ON (config.division_id)
+              config.id,
+              config.company_id AS "companyId",
+              config.division_id AS "divisionId",
+              division.name AS "divisionName",
+              config.frequency,
+              config.day_type AS "dayType",
+              config.start_day AS "startDay",
+              config.start_month AS "startMonth",
+              config.cut_off_days AS "cutOffDays",
+              config.is_active AS "isActive",
+              config.description,
+              config.auto_generate AS "autoGenerate",
+              config.generate_from_date AS "generateFromDate",
+              config.generate_count AS "generateCount",
+              config.working_days_config AS "workingDaysConfig",
+              config.working_days_settings AS "workingDaysSettings"
+       FROM sop_cycle_configs config
+       LEFT JOIN divisions division ON division.id = config.division_id
+       WHERE config.company_id = $1 AND config.is_active = TRUE
+       ORDER BY config.division_id, config.updated_at DESC, config.id DESC`,
+      [req.user.company_id]
+    );
+    res.json({ configs: result.rows });
+  } catch (error) {
+    console.error('[planning-cadence-configs:list] Error:', error);
+    res.status(500).json({ error: 'Failed to load planning cadence configurations.' });
+  }
+});
+
+// Get user roles for a company
+router.get('/user-roles', authenticateToken, async (req, res) => {
+  try {
+    const companyId = req.user.company_id;
+    const userRoles = await getUserRoles(req.user.id, companyId);
     res.json(userRoles);
   } catch (error) {
     console.error('[API] Error fetching user roles:', error);
@@ -523,10 +559,15 @@ router.get('/user-roles', async (req, res) => {
 });
 
 // Get companies
-router.get('/companies', async (req, res) => {
+router.get('/companies', authenticateToken, async (req, res) => {
   try {
     const result = await pgPool.query(
-      'SELECT id, name, description, country, website, phone, address, city, state_province, postal_code, company_size, fiscal_year_start, timezone, currency, logo_url, notes FROM companies WHERE is_active = true ORDER BY name'
+      `SELECT id, name, description, country, website, phone, address, city,
+              state_province, postal_code, company_size, fiscal_year_start,
+              timezone, currency, logo_url, notes
+       FROM companies
+       WHERE id = $1 AND is_active = true`,
+      [req.user.company_id]
     );
     res.json(result.rows);
   } catch (error) {
@@ -536,20 +577,22 @@ router.get('/companies', async (req, res) => {
 });
 
 // Get organization structure configuration
-router.get('/organization-structure-config', async (req, res) => {
+router.get('/organization-structure-config', authenticateToken, async (req, res) => {
   try {
-    const sessionToken = req.headers.authorization?.replace('Bearer ', '');
-    if (!sessionToken) {
-      return res.status(401).json({ error: 'No session token provided' });
-    }
-
-    // For now, return a basic configuration
-    // This should be enhanced to get actual configuration from database
-    const config = {
+    const defaults = {
       hasMultipleDivisions: false,
+      hasMultipleSalesZones: false,
       hasMultipleClusters: false,
       enableLifecycleTracking: false,
+      lifecycleField: {
+        datasetColumn: 'Lifecycle Phase',
+      },
       lifecycleMappings: [],
+      divisionUploadStyle: 'combined',
+      salesZoneUploadStyle: 'combined',
+      aggregatableFields: [
+        { id: 'brand', name: 'Brand', datasetColumn: 'Brand' },
+      ],
       importLevel: 'company',
       csvUploadType: null,
       divisionCsvType: null,
@@ -568,11 +611,194 @@ router.get('/organization-structure-config', async (req, res) => {
       }
     };
 
-    res.json({ config });
+    const result = await pgPool.query(
+      `SELECT value
+       FROM company_settings
+       WHERE company_id = $1
+         AND key IN ('organization_structure', 'organization_structure_config')
+       ORDER BY CASE WHEN key = 'organization_structure' THEN 0 ELSE 1 END
+       LIMIT 1`,
+      [req.user.company_id]
+    );
+    const saved = result.rows[0]?.value || {};
+    const aggregatableFields = Array.isArray(saved.aggregatableFields)
+      ? saved.aggregatableFields
+      : saved.brandField
+        ? [{ id: 'brand', name: 'Brand', datasetColumn: saved.brandField }]
+        : defaults.aggregatableFields;
+    const legacySeparateUploads = saved.importLevel === 'division'
+      && saved.divisionCsvType === 'withoutDivisionColumn';
+    res.json({
+      config: {
+        ...defaults,
+        ...saved,
+        divisionUploadStyle: saved.divisionUploadStyle
+          || (legacySeparateUploads ? 'separate' : 'combined'),
+        salesZoneUploadStyle: saved.salesZoneUploadStyle
+          || (legacySeparateUploads ? 'separate' : 'combined'),
+        aggregatableFields,
+      }
+    });
   } catch (error) {
     console.error('[API] Error getting organization structure configuration:', error);
     res.status(500).json({ error: 'Failed to get organization structure configuration' });
   }
 });
 
-export default router; 
+router.put('/organization-structure-config', authenticateToken, async (req, res) => {
+  try {
+    const config = req.body?.config || req.body;
+    const result = await pgPool.query(
+      `INSERT INTO company_settings (company_id, key, value, updated_by)
+       VALUES ($1, 'organization_structure', $2, $3)
+       ON CONFLICT (company_id, key)
+       DO UPDATE SET value = EXCLUDED.value,
+                     updated_at = CURRENT_TIMESTAMP,
+                     updated_by = EXCLUDED.updated_by
+       RETURNING value`,
+      [req.user.company_id, config || {}, req.user.id]
+    );
+    res.json({ success: true, config: result.rows[0].value });
+  } catch (error) {
+    console.error('[API] Error saving organization structure configuration:', error);
+    res.status(500).json({ error: 'Failed to save organization structure configuration' });
+  }
+});
+
+router.get('/sales-zones', authenticateToken, async (req, res) => {
+  try {
+    const result = await pgPool.query(
+      `SELECT sz.*,
+              COALESCE(
+                json_agg(
+                  json_build_object('id', d.id, 'name', d.name)
+                  ORDER BY d.name
+                ) FILTER (WHERE d.id IS NOT NULL),
+                '[]'::json
+              ) AS divisions
+       FROM sales_zones sz
+       LEFT JOIN division_sales_zones dsz
+         ON dsz.sales_zone_id = sz.id AND dsz.is_active = TRUE
+       LEFT JOIN divisions d
+         ON d.id = dsz.division_id AND d.is_active = TRUE
+       WHERE sz.company_id = $1 AND sz.is_active = TRUE
+       GROUP BY sz.id
+       ORDER BY sz.name`,
+      [req.user.company_id]
+    );
+    res.json({ salesZones: result.rows });
+  } catch (error) {
+    console.error('[sales-zones:list] Error:', error);
+    res.status(500).json({ error: 'Failed to load sales zones.' });
+  }
+});
+
+router.post('/sales-zones', authenticateToken, async (req, res) => {
+  try {
+    const { name, description, countryCode, region, divisionIds = [] } = req.body;
+    if (!name?.trim()) return res.status(400).json({ error: 'Sales zone name is required.' });
+    const result = await pgPool.query(
+      `INSERT INTO sales_zones (
+         company_id, name, description, country_code, region, created_by, updated_by
+       ) VALUES ($1, $2, $3, $4, $5, $6, $6)
+       ON CONFLICT (company_id, name)
+       DO UPDATE SET description = EXCLUDED.description,
+                     country_code = EXCLUDED.country_code,
+                     region = EXCLUDED.region,
+                     is_active = TRUE,
+                     updated_by = EXCLUDED.updated_by,
+                     updated_at = CURRENT_TIMESTAMP
+       RETURNING *`,
+      [
+        req.user.company_id, name.trim(), description || null,
+        countryCode || null, region || null, req.user.id
+      ]
+    );
+    const zone = result.rows[0];
+    for (const rawDivisionId of divisionIds) {
+      const divisionId = Number(rawDivisionId);
+      await pgPool.query(
+        `INSERT INTO division_sales_zones (
+           company_id, division_id, sales_zone_id, assigned_by
+         )
+         SELECT $1, d.id, $3, $4
+         FROM divisions d
+         WHERE d.id = $2 AND d.company_id = $1
+         ON CONFLICT (division_id, sales_zone_id)
+         DO UPDATE SET is_active = TRUE, assigned_by = EXCLUDED.assigned_by`,
+        [req.user.company_id, divisionId, zone.id, req.user.id]
+      );
+    }
+    res.status(201).json({ success: true, salesZone: zone });
+  } catch (error) {
+    console.error('[sales-zones:create] Error:', error);
+    res.status(500).json({ error: 'Failed to create sales zone.', details: error.message });
+  }
+});
+
+router.put('/sales-zones/:zoneId/assignments', authenticateToken, async (req, res) => {
+  const client = await pgPool.connect();
+  try {
+    const zoneId = Number(req.params.zoneId);
+    const divisionIds = [...new Set((req.body.divisionIds || []).map(Number).filter(Number.isInteger))];
+    await client.query('BEGIN');
+    const zone = await client.query(
+      'SELECT id FROM sales_zones WHERE id = $1 AND company_id = $2 FOR UPDATE',
+      [zoneId, req.user.company_id]
+    );
+    if (zone.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Sales zone not found.' });
+    }
+    await client.query(
+      'UPDATE division_sales_zones SET is_active = FALSE WHERE sales_zone_id = $1 AND company_id = $2',
+      [zoneId, req.user.company_id]
+    );
+    for (const divisionId of divisionIds) {
+      await client.query(
+        `INSERT INTO division_sales_zones (
+           company_id, division_id, sales_zone_id, assigned_by
+         )
+         SELECT $1, d.id, $3, $4
+         FROM divisions d
+         WHERE d.id = $2 AND d.company_id = $1
+         ON CONFLICT (division_id, sales_zone_id)
+         DO UPDATE SET is_active = TRUE, assigned_by = EXCLUDED.assigned_by`,
+        [req.user.company_id, divisionId, zoneId, req.user.id]
+      );
+    }
+    await client.query('COMMIT');
+    res.json({ success: true });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error('[sales-zones:assign] Error:', error);
+    res.status(500).json({ error: 'Failed to update sales-zone assignments.' });
+  } finally {
+    client.release();
+  }
+});
+
+router.delete('/sales-zones/:zoneId', authenticateToken, async (req, res) => {
+  try {
+    const result = await pgPool.query(
+      `UPDATE sales_zones
+       SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP, updated_by = $1
+       WHERE id = $2 AND company_id = $3
+       RETURNING id`,
+      [req.user.id, Number(req.params.zoneId), req.user.company_id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Sales zone not found.' });
+    await pgPool.query(
+      `UPDATE division_sales_zones
+       SET is_active = FALSE
+       WHERE sales_zone_id = $1 AND company_id = $2`,
+      [Number(req.params.zoneId), req.user.company_id]
+    );
+    res.json({ success: true });
+  } catch (error) {
+    console.error('[sales-zones:delete] Error:', error);
+    res.status(500).json({ error: 'Failed to archive sales zone.' });
+  }
+});
+
+export default router;

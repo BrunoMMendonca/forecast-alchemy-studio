@@ -19,8 +19,6 @@ interface DivisionsStepProps {
   editDivisionForm: any;
   isLoadingDivisions: boolean;
   newDivision: any;
-  setCurrentStep: (step: number) => void;
-  getStepIndexByTitle: (title: string) => number;
   safeSetEditingDivision: (index: number | null) => void;
   safeSetEditDivisionForm: (form: any) => void;
   safeCreateDivision: () => void;
@@ -37,8 +35,6 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
   editDivisionForm,
   isLoadingDivisions,
   newDivision,
-  setCurrentStep,
-  getStepIndexByTitle,
   safeSetEditingDivision,
   safeSetEditDivisionForm,
   safeCreateDivision,
@@ -82,6 +78,31 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
     }))
   });
   const isLoadingDivisionsFromStore = storeIsLoadingDivisions !== undefined ? storeIsLoadingDivisions : isLoadingDivisions;
+  const updateEditingDivision = (updates: any) => {
+    if (editingDivision === null) return;
+    const currentDivision = divisions[editingDivision];
+    const nextForm = { ...editDivisionForm, ...updates };
+    safeSetEditDivisionForm(nextForm);
+    if (currentDivision) {
+      safeUpdatePendingDivision(editingDivision, { ...currentDivision, ...nextForm });
+    }
+  };
+
+  const useMainPortfolio = () => {
+    if (divisions.some(division => division.name.toLowerCase() === 'main portfolio')) return;
+    setOrgStructure({
+      pendingDivisions: [{
+        id: -1,
+        name: 'Main Portfolio',
+        description: 'Single forecasting scope. Products are added automatically from dataset imports.',
+        industry: '',
+        fieldMapping: '',
+        isExisting: false,
+        isAutomatic: true,
+      }],
+      hasMultipleDivisions: false,
+    });
+  };
 
   // Keyboard event handler for Enter key
   const handleKeyPress = (event: React.KeyboardEvent, action: () => void) => {
@@ -90,21 +111,6 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
       action();
     }
   };
-
-  // Handle step navigation in useEffect to avoid setState during render
-  useEffect(() => {
-    // Only auto-navigate if this is the initial load and the step should be skipped
-    // Don't auto-navigate when user deletes divisions and loses context
-    if (!orgStructure.hasMultipleDivisions && orgStructure.setupFlow?.skipDivisionStep) {
-      // Skip to next appropriate step only on initial load
-      const { hasMultipleClusters } = orgStructure;
-      if (hasMultipleClusters && !orgStructure.setupFlow?.skipClusterStep) {
-        setCurrentStep(getStepIndexByTitle('Clusters')); // Go to clusters
-      } else {
-        setCurrentStep(getStepIndexByTitle('S&OP Cycles')); // Go to S&OP cycles
-      }
-    }
-  }, [orgStructure.setupFlow?.skipDivisionStep, orgStructure.setupFlow?.skipClusterStep]);
 
   // Handle delete division
   const handleDeleteDivision = async (division: any) => {
@@ -169,32 +175,22 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
     };
   };
 
-  // Divisions step - only hide if step is explicitly skipped
-  if (orgStructure.setupFlow?.skipDivisionStep) {
-    // Return null while useEffect handles navigation
-    return null;
-  }
-
   return (
     <div className="max-w-4xl mx-auto">
       <Card className="border-0 shadow-lg">
         <CardHeader>
+          <CardTitle className="flex items-center gap-3">
+            <Building2 className="h-6 w-6 text-blue-600" />
+            Forecasting Scope
+          </CardTitle>
           {/*<CardTitle className="flex items-center gap-3">
             <Building2 className="h-6 w-6 text-blue-600" />
             Manage Divisions
           </CardTitle>*/}
           <div className="flex items-center justify-between">
             <p className="text-gray-600 dark:text-gray-400">
-              {/*{(() => {
-                const isDivisionLevelWithoutColumn = orgStructure.importLevel === 'division' && 
-                                                   orgStructure.divisionCsvType === 'withoutDivisionColumn' &&
-                                                   orgStructure.hasMultipleClusters;
-                
-                if (isDivisionLevelWithoutColumn) {
-                  return 'Create your divisions first, then upload CSV files to add clusters for each division';
-                }
-                return 'Divisions represent business units or product lines within your company';
-              })()}*/}
+              Products and SKUs are discovered automatically when datasets are imported.
+              First choose a single default scope or create the business divisions you plan separately.
             </p>
             <Button
               variant="outline"
@@ -233,7 +229,7 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                     <Input
                       id="editDivisionName"
                       value={editDivisionForm.name}
-                      onChange={(e) => safeSetEditDivisionForm({ name: e.target.value })}
+                      onChange={(e) => updateEditingDivision({ name: e.target.value })}
                       placeholder="e.g., Consumer Products"
                       onKeyPress={(e) => handleKeyPress(e, handleUpdatePendingDivision)}
                     />
@@ -243,7 +239,7 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                     <Textarea
                       id="editDivisionDescription"
                       value={editDivisionForm.description}
-                      onChange={(e) => safeSetEditDivisionForm({ description: e.target.value })}
+                      onChange={(e) => updateEditingDivision({ description: e.target.value })}
                       placeholder="Brief description of this division"
                       rows={3}
                       onKeyPress={(e) => handleKeyPress(e, handleUpdatePendingDivision)}
@@ -254,7 +250,7 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                     <Input
                       id="editDivisionIndustry"
                       value={editDivisionForm.industry}
-                      onChange={(e) => safeSetEditDivisionForm({ industry: e.target.value })}
+                      onChange={(e) => updateEditingDivision({ industry: e.target.value })}
                       placeholder="e.g., Consumer Goods"
                       onKeyPress={(e) => handleKeyPress(e, handleUpdatePendingDivision)}
                     />
@@ -275,7 +271,7 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                         <Input
                           id="editDivisionFieldMapping"
                           value={editDivisionForm.fieldMapping || ''}
-                          onChange={(e) => safeSetEditDivisionForm({ fieldMapping: e.target.value })}
+                          onChange={(e) => updateEditingDivision({ fieldMapping: e.target.value })}
                           placeholder="e.g. CD1, D01, etc. (from CSV column)"
                           onKeyPress={(e) => handleKeyPress(e, handleUpdatePendingDivision)}
                         />
@@ -283,24 +279,15 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                     );
                   })()}
 
-                  <Button onClick={handleUpdatePendingDivision} className="w-full" disabled={isLoadingDivisionsFromStore}>
-                    {isLoadingDivisionsFromStore ? (
-                      <>
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        Updating...
-                      </>
-                    ) : (
-                      'Update Division'
-                    )}
-                  </Button>
+                  <p className="text-xs text-green-600">Changes are saved automatically.</p>
                 </div>
               ) : (
                 <>
                   <div className="flex items-center justify-between">
-                    <h3 className="font-semibold text-gray-900 dark:text-gray-100">Create Division</h3>
+                    <h3 className="font-semibold text-gray-900 dark:text-gray-100">Add an optional division</h3>
                   </div>
                   <div>
-                    <Label htmlFor="divisionName">Division Name *</Label>
+                    <Label htmlFor="divisionName">Division Name</Label>
                     <Input
                       id="divisionName"
                       value={newDivision.name}
@@ -360,7 +347,7 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                         Creating...
                       </>
                     ) : (
-                      'Create Division'
+                      'Add Division'
                     )}
                   </Button>
                 </>
@@ -390,7 +377,14 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                       <p className="text-gray-600">Loading divisions...</p>
                     </div>
                   ) : divisions.length === 0 ? (
-                    <p className="text-gray-500 dark:text-gray-400 text-sm">No divisions created yet</p>
+                    <div className="space-y-3 rounded-lg border border-dashed p-4">
+                      <p className="text-sm text-gray-600 dark:text-gray-400">
+                        No division has been selected. Nothing will be created automatically.
+                      </p>
+                      <Button type="button" variant="outline" onClick={useMainPortfolio}>
+                        Use one Main Portfolio
+                      </Button>
+                    </div>
                   ) : (
                     <div className="space-y-2">
                       {divisions
@@ -541,4 +535,4 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
       />
     </div>
   );
-}; 
+};

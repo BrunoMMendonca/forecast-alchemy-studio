@@ -1,190 +1,79 @@
 import express from 'express';
-import { Pool } from 'pg';
 import { authenticateToken } from '../auth.js';
+import {
+  getCanonicalModelId,
+  getMinimumTrainingObservations,
+  getModelDefinition,
+  getPublicModelMetadata
+} from '../models/registry.js';
 
 const router = express.Router();
 
-// Database configuration
-const pgPool = new Pool({
-  host: process.env.PGHOST,
-  port: process.env.PGPORT,
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD
-});
+function parseSeasonalPeriod(value) {
+  const seasonalPeriod = Number(value);
+  return Number.isInteger(seasonalPeriod) && seasonalPeriod > 0
+    ? seasonalPeriod
+    : 12;
+}
 
-/**
- * Get models data requirements
- * @route GET /models/data-requirements
- */
 router.get('/data-requirements', authenticateToken, async (req, res) => {
-  try {
-    // Return model data requirements
-    const requirements = {
-      'moving_average': {
-        minObservations: 3,
-        description: 'Requires at least 3 data points'
-      },
-      'simple_exponential_smoothing': {
-        minObservations: 3,
-        description: 'Requires at least 3 data points'
-      },
-      'double_exponential_smoothing': {
-        minObservations: 4,
-        description: 'Requires at least 4 data points'
-      },
-      'exponential_smoothing': {
-        minObservations: 3,
-        description: 'Requires at least 3 data points'
-      },
-      'linear_trend': {
-        minObservations: 3,
-        description: 'Requires at least 3 data points'
-      },
-      'seasonal_moving_average': {
-        minObservations: 12,
-        description: 'Requires at least 2 full seasons (12 data points for monthly data)'
-      },
-      'holt_winters': {
-        minObservations: 12,
-        description: 'Requires at least 2 full seasons (12 data points for monthly data)'
-      },
-      'seasonal_naive': {
-        minObservations: 12,
-        description: 'Requires at least 2 full seasons (12 data points for monthly data)'
+  const seasonalPeriod = parseSeasonalPeriod(req.query.seasonalPeriod);
+  const requirements = Object.fromEntries(
+    getPublicModelMetadata(seasonalPeriod).map(model => [
+      model.id,
+      {
+        ...model.requirements,
+        description: model.isSeasonal
+          ? `Requires ${model.requirements.minTrainingObservations} training observations for a seasonal period of ${seasonalPeriod}`
+          : `Requires ${model.requirements.minTrainingObservations} training observations`
       }
-    };
-
-    res.json(requirements);
-
-  } catch (err) {
-    console.error('Error fetching model data requirements:', err);
-    res.status(500).json({ error: 'Failed to fetch model data requirements' });
-  }
+    ])
+  );
+  res.json(requirements);
 });
 
-/**
- * Check model compatibility
- * @route POST /models/check-compatibility
- */
 router.post('/check-compatibility', authenticateToken, async (req, res) => {
   try {
-    const { modelId, dataLength, frequency } = req.body;
-
-    if (!modelId) {
-      return res.status(400).json({ error: 'Model ID is required' });
-    }
-
-    // Get model requirements
-    const requirements = {
-      'moving_average': { minObservations: 3 },
-      'simple_exponential_smoothing': { minObservations: 3 },
-      'double_exponential_smoothing': { minObservations: 4 },
-      'exponential_smoothing': { minObservations: 3 },
-      'linear_trend': { minObservations: 3 },
-      'seasonal_moving_average': { minObservations: 12 },
-      'holt_winters': { minObservations: 12 },
-      'seasonal_naive': { minObservations: 12 }
-    };
-
-    const modelRequirement = requirements[modelId];
-    if (!modelRequirement) {
+    const canonicalId = getCanonicalModelId(req.body.modelId);
+    if (!canonicalId) {
       return res.status(400).json({ error: 'Unknown model ID' });
     }
 
-    const isCompatible = dataLength >= modelRequirement.minObservations;
-    const seasonalModels = ['seasonal_moving_average', 'holt_winters', 'seasonal_naive'];
-    const isSeasonal = seasonalModels.includes(modelId);
+    const seasonalPeriod = parseSeasonalPeriod(req.body.seasonalPeriod);
+    const validationRatio = Number.isFinite(Number(req.body.validationRatio))
+      ? Math.min(0.5, Math.max(0.05, Number(req.body.validationRatio)))
+      : 0.2;
+    const dataLength = Number(req.body.dataLength);
+    const trainingObservations = Math.floor(dataLength * (1 - validationRatio));
+    const minObservations = getMinimumTrainingObservations(canonicalId, seasonalPeriod);
+    const definition = getModelDefinition(canonicalId);
+    const isCompatible = Number.isFinite(dataLength) && trainingObservations >= minObservations;
 
     res.json({
-      modelId,
+      modelId: canonicalId,
       isCompatible,
-      isSeasonal,
-      minObservations: modelRequirement.minObservations,
+      isSeasonal: Boolean(definition.ModelClass.metadata?.isSeasonal),
+      seasonalPeriod,
+      validationRatio,
+      minObservations,
       currentObservations: dataLength,
-      message: isCompatible 
-        ? 'Model is compatible with your data' 
-        : `Model requires at least ${modelRequirement.minObservations} observations, but you have ${dataLength}`
+      trainingObservations,
+      message: isCompatible
+        ? 'Model is compatible with your data'
+        : `Model requires at least ${minObservations} training observations, but the validation split leaves ${trainingObservations}`
     });
-
-  } catch (err) {
-    console.error('Error checking model compatibility:', err);
+  } catch (error) {
+    console.error('Error checking model compatibility:', error);
     res.status(500).json({ error: 'Failed to check model compatibility' });
   }
 });
 
-/**
- * Get available models
- * @route GET /models
- */
 router.get('/', authenticateToken, async (req, res) => {
-  try {
-    // Return available models
-    const models = [
-      {
-        id: 'moving_average',
-        name: 'Moving Average',
-        description: 'Simple moving average forecasting',
-        category: 'Statistical',
-        isSeasonal: false
-      },
-      {
-        id: 'simple_exponential_smoothing',
-        name: 'Simple Exponential Smoothing',
-        description: 'Exponential smoothing for trendless data',
-        category: 'Statistical',
-        isSeasonal: false
-      },
-      {
-        id: 'double_exponential_smoothing',
-        name: 'Double Exponential Smoothing',
-        description: 'Exponential smoothing with trend',
-        category: 'Statistical',
-        isSeasonal: false
-      },
-      {
-        id: 'exponential_smoothing',
-        name: 'Exponential Smoothing',
-        description: 'Simple exponential smoothing (alias)',
-        category: 'Statistical',
-        isSeasonal: false
-      },
-      {
-        id: 'linear_trend',
-        name: 'Linear Trend',
-        description: 'Linear trend forecasting',
-        category: 'Statistical',
-        isSeasonal: false
-      },
-      {
-        id: 'seasonal_moving_average',
-        name: 'Seasonal Moving Average',
-        description: 'Moving average with seasonal adjustment',
-        category: 'Seasonal',
-        isSeasonal: true
-      },
-      {
-        id: 'holt_winters',
-        name: 'Holt-Winters',
-        description: 'Triple exponential smoothing with seasonality',
-        category: 'Seasonal',
-        isSeasonal: true
-      },
-      {
-        id: 'seasonal_naive',
-        name: 'Seasonal Naive',
-        description: 'Naive forecasting with seasonal patterns',
-        category: 'Seasonal',
-        isSeasonal: true
-      }
-    ];
-
-    res.json({ models });
-
-  } catch (err) {
-    console.error('Error fetching models:', err);
-    res.status(500).json({ error: 'Failed to fetch models' });
-  }
+  const seasonalPeriod = parseSeasonalPeriod(req.query.seasonalPeriod);
+  res.json({
+    registryVersion: 1,
+    models: getPublicModelMetadata(seasonalPeriod)
+  });
 });
 
-export default router; 
+export default router;

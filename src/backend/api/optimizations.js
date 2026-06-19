@@ -48,12 +48,15 @@ router.get('/status', authenticateToken, async (req, res) => {
         oj.optimization_id,
         oj.sku_code as sku,
         oj.method,
+        oj.payload,
         oj.status,
         oj.reason,
+        oj.error,
         oj.created_at,
         oj.updated_at,
         oj.progress,
         oj.dataset_id,
+        oj.sop_cycle_id,
         oj.batch_id,
         oj.company_id,
         oj.user_id
@@ -76,6 +79,7 @@ router.get('/status', authenticateToken, async (req, res) => {
           sku: sku,
           skuDescription: `SKU: ${sku}`,
           datasetId: job.dataset_id,
+          cycleId: job.sop_cycle_id,
           batches: {},
           totalJobs: 0,
           pendingJobs: 0,
@@ -98,6 +102,7 @@ router.get('/status', authenticateToken, async (req, res) => {
           sku: sku,
           skuDescription: `SKU: ${sku}`,
           datasetId: job.dataset_id,
+          cycleId: job.sop_cycle_id,
           reason: job.reason,
           priority: 1,
           createdAt: job.created_at,
@@ -117,16 +122,21 @@ router.get('/status', authenticateToken, async (req, res) => {
       }
       
       // Add optimization to batch
-      const optimizationKey = `${job.method}_${job.optimization_id}`;
+      const requestedModelId = job.payload?.requestedModelId
+        || job.payload?.modelTypes?.[0]
+        || 'unknown';
+      const optimizationKey = `${requestedModelId}_${job.optimization_id}`;
       skuGroups[sku].batches[batchId].optimizations[optimizationKey] = {
         optimizationId: job.optimization_id,
-        modelId: job.method, // Using method as modelId for now
-        modelDisplayName: job.method, // You might want to map this to a display name
-        modelShortName: job.method,
+        modelId: requestedModelId,
+        modelDisplayName: requestedModelId.replace(/_/g, ' '),
+        modelShortName: requestedModelId,
         method: job.method,
         methodDisplayName: job.method, // You might want to map this to a display name
         methodShortName: job.method,
         reason: job.reason,
+        error: job.error,
+        eligibility: job.payload?.eligibility || null,
         status: job.status,
         createdAt: job.created_at,
         updatedAt: job.updated_at,
@@ -162,14 +172,14 @@ router.get('/status', authenticateToken, async (req, res) => {
       if (!skuGroups[sku].batches[batchId].methods.includes(job.method)) {
         skuGroups[sku].batches[batchId].methods.push(job.method);
       }
-      if (!skuGroups[sku].batches[batchId].models.includes(job.method)) {
-        skuGroups[sku].batches[batchId].models.push(job.method);
+      if (!skuGroups[sku].batches[batchId].models.includes(requestedModelId)) {
+        skuGroups[sku].batches[batchId].models.push(requestedModelId);
       }
       if (!skuGroups[sku].methods.includes(job.method)) {
         skuGroups[sku].methods.push(job.method);
       }
-      if (!skuGroups[sku].models.includes(job.method)) {
-        skuGroups[sku].models.push(job.method);
+      if (!skuGroups[sku].models.includes(requestedModelId)) {
+        skuGroups[sku].models.push(requestedModelId);
       }
     });
     
@@ -177,14 +187,16 @@ router.get('/status', authenticateToken, async (req, res) => {
     Object.values(skuGroups).forEach(skuGroup => {
       Object.values(skuGroup.batches).forEach(batch => {
         const total = batch.totalJobs;
-        const completed = batch.completedJobs;
-        batch.progress = total > 0 ? Math.round((completed / total) * 100) : 0;
+        const terminal = batch.completedJobs + batch.failedJobs
+          + batch.cancelledJobs + batch.skippedJobs;
+        batch.progress = total > 0 ? Math.round((terminal / total) * 100) : 0;
         batch.isOptimizing = batch.pendingJobs > 0 || batch.runningJobs > 0;
       });
       
       const total = skuGroup.totalJobs;
-      const completed = skuGroup.completedJobs;
-      skuGroup.progress = total > 0 ? Math.round((completed / total) * 100) : 0;
+      const terminal = skuGroup.completedJobs + skuGroup.failedJobs
+        + skuGroup.cancelledJobs + skuGroup.skippedJobs;
+      skuGroup.progress = total > 0 ? Math.round((terminal / total) * 100) : 0;
       skuGroup.isOptimizing = skuGroup.pendingJobs > 0 || skuGroup.runningJobs > 0;
     });
 
@@ -204,6 +216,7 @@ router.post('/:optimizationId/cancel', authenticateToken, async (req, res) => {
   try {
     const { optimizationId } = req.params;
     const userId = req.user.id;
+    const companyId = req.user.company_id;
 
     if (!optimizationId) {
       return res.status(400).json({ error: 'Optimization ID is required' });
@@ -211,9 +224,14 @@ router.post('/:optimizationId/cancel', authenticateToken, async (req, res) => {
 
     const result = await pgPool.query(`
       UPDATE optimization_jobs 
-      SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP 
-      WHERE optimization_id = $1 AND user_id = $2 AND status IN ('pending', 'running')
-    `, [optimizationId, userId]);
+      SET status = 'cancelled',
+          completed_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE optimization_id = $1
+        AND user_id = $2
+        AND company_id = $3
+        AND status IN ('pending', 'running')
+    `, [optimizationId, userId, companyId]);
 
     if (result.rowCount === 0) {
       return res.status(404).json({ error: 'No running or pending optimizations found to cancel' });
@@ -235,32 +253,36 @@ router.post('/:optimizationId/cancel', authenticateToken, async (req, res) => {
  * @route POST /optimizations/:optimizationId/pause
  */
 router.post('/:optimizationId/pause', authenticateToken, async (req, res) => {
+  res.status(410).json({
+    error: 'Pause is not supported.',
+    message: 'Cancel this optimization and start a new one when you are ready.'
+  });
+});
+
+router.post('/:optimizationId/retry', authenticateToken, async (req, res) => {
   try {
-    const { optimizationId } = req.params;
-    const userId = req.user.id;
-
-    if (!optimizationId) {
-      return res.status(400).json({ error: 'Optimization ID is required' });
+    const result = await pgPool.query(
+      `UPDATE optimization_jobs
+       SET status = 'pending',
+           progress = 0,
+           error = NULL,
+           started_at = NULL,
+           completed_at = NULL,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE optimization_id = $1
+         AND user_id = $2
+         AND company_id = $3
+         AND status = 'failed'
+       RETURNING optimization_id`,
+      [req.params.optimizationId, req.user.id, req.user.company_id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Failed optimization not found.' });
     }
-
-    const result = await pgPool.query(`
-      UPDATE optimization_jobs 
-      SET status = 'pending', updated_at = CURRENT_TIMESTAMP 
-      WHERE optimization_id = $1 AND user_id = $2 AND status = 'running'
-    `, [optimizationId, userId]);
-
-    if (result.rowCount === 0) {
-      return res.status(404).json({ error: 'No running optimizations found to pause' });
-    }
-
-    res.json({ 
-      success: true, 
-      message: `Paused ${result.rowCount} optimization job(s)` 
-    });
-
-  } catch (err) {
-    console.error('Error pausing optimization:', err);
-    res.status(500).json({ error: 'Failed to pause optimization' });
+    res.json({ success: true, message: 'Optimization queued for retry.' });
+  } catch (error) {
+    console.error('Error retrying optimization:', error);
+    res.status(500).json({ error: 'Failed to retry optimization.' });
   }
 });
 
@@ -299,35 +321,10 @@ router.get('/results/:hash', authenticateToken, async (req, res) => {
  * @route POST /optimization-results/store
  */
 router.post('/results/store', authenticateToken, async (req, res) => {
-  try {
-    const { hash, modelId, method, parameters, scores, forecasts, companyId } = req.body;
-
-    if (!hash || !modelId || !method || !scores || !forecasts || !companyId) {
-      return res.status(400).json({ error: 'Missing required fields' });
-    }
-
-    const result = await pgPool.query(`
-      INSERT INTO optimization_results (hash, model_id, method, parameters, scores, forecasts, company_id, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
-      ON CONFLICT (hash, model_id, method) 
-      DO UPDATE SET 
-        parameters = EXCLUDED.parameters,
-        scores = EXCLUDED.scores,
-        forecasts = EXCLUDED.forecasts,
-        updated_at = CURRENT_TIMESTAMP
-      RETURNING id
-    `, [hash, modelId, method, JSON.stringify(parameters), JSON.stringify(scores), JSON.stringify(forecasts), companyId]);
-
-    res.json({ 
-      success: true, 
-      id: result.rows[0].id,
-      message: 'Optimization results stored successfully' 
-    });
-
-  } catch (err) {
-    console.error('Error storing optimization results:', err);
-    res.status(500).json({ error: 'Failed to store optimization results' });
-  }
+  res.status(410).json({
+    error: 'Direct optimization result storage has been removed.',
+    message: 'Results are written only by the optimization worker.'
+  });
 });
 
-export default router; 
+export default router;

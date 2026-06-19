@@ -23,6 +23,18 @@ interface Dataset {
   };
   filename: string;
   timestamp: number;
+  updatedAt?: number;
+  status?: 'active' | 'archived';
+  workspaceStatus?: string;
+  resultsStale?: boolean;
+  cleaningApprovedAt?: string | null;
+  finalizedAt?: string | null;
+  divisionId?: number;
+  divisionName?: string;
+  salesZoneId?: number;
+  salesZoneName?: string;
+  datasetSourceId?: number;
+  versionNumber?: number;
 }
 
 interface LastLoadedDataset {
@@ -101,6 +113,15 @@ export const useExistingDataDetection = (): UseExistingDataDetectionReturn => {
       const result: CsvUploadResult = {
         success: true,
         datasetId: parseInt(dataset.id),
+        datasetName: dataset.name,
+        workspaceStatus: dataset.workspaceStatus,
+        resultsStale: dataset.resultsStale,
+        divisionId: dataset.divisionId,
+        divisionName: dataset.divisionName,
+        salesZoneId: dataset.salesZoneId,
+        salesZoneName: dataset.salesZoneName,
+        datasetSourceId: dataset.datasetSourceId,
+        versionNumber: dataset.versionNumber,
         summary: {
           skuCount: dataset.summary.skuCount,
           dateRange: dataset.summary.dateRange,
@@ -191,4 +212,4 @@ export const useExistingDataDetection = (): UseExistingDataDetectionReturn => {
     autoLoadLastDataset,
     setLastLoadedDataset
   };
-}; 
+};

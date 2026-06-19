@@ -10,6 +10,7 @@ import setupRoutes from './setup.js';
 import sopRoutes from './sop.js';
 import organizationRoutes from './organization.js';
 import settingsRoutes from './settings.js';
+import forecastsRoutes from './forecasts.js';
 
 const router = express.Router();
 
@@ -25,5 +26,6 @@ router.use('/setup', setupRoutes);
 router.use('/sop-cycles', sopRoutes);
 router.use('/', organizationRoutes);
 router.use('/settings', settingsRoutes);
+router.use('/forecast', forecastsRoutes);
 
-export default router; 
+export default router;

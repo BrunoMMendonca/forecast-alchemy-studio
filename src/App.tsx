@@ -47,7 +47,7 @@ const AdminGuard: React.FC<{ user: any; children: React.ReactNode }> = ({ user, 
   console.log('🔍 [AdminGuard] User:', user);
   console.log('🔍 [AdminGuard] User roles:', user?.roles);
   
-  const isAdmin = user && user.roles && user.roles.some((role: any) => 
+  const isAdmin = user?.is_super_admin || user?.roles?.some((role: any) =>
     role.role_type === 'company_admin' || role.role_type === 'division_admin'
   );
   
@@ -65,8 +65,9 @@ const AdminGuard: React.FC<{ user: any; children: React.ReactNode }> = ({ user, 
 // ForecastGuard ensures setup is complete before allowing access
 const ForecastGuard: React.FC<{ 
   refreshSetupStatus: () => Promise<any>;
+  unrestrictedAdmin?: boolean;
   children: React.ReactNode 
-}> = ({ refreshSetupStatus, children }) => {
+}> = ({ refreshSetupStatus, unrestrictedAdmin, children }) => {
   const [isChecking, setIsChecking] = useState(false);
   const setupRequired = useSetupStore((s) => s.setupRequired);
   const setupWizardAccessible = useSetupStore((s) => s.setupWizardAccessible);
@@ -93,7 +94,7 @@ const ForecastGuard: React.FC<{
   }
 
   // Only redirect to setup if setup is required AND wizard is accessible
-  if (setupRequired && setupWizardAccessible) {
+  if (!unrestrictedAdmin && setupRequired && setupWizardAccessible) {
     return <Navigate to="/setup" replace />;
   }
 
@@ -196,12 +197,11 @@ const App = () => {
     // Check setup status and navigate accordingly
     try {
       const setupResult = await refreshSetupStatus();
-      if (setupResult.setupRequired) {
+      if (user?.is_super_admin || !setupResult.setupRequired) {
+        window.location.href = '/forecast';
+      } else {
         // Setup is required, navigate to setup wizard
         window.location.href = '/setup';
-      } else {
-        // Setup is complete, navigate to forecast
-        window.location.href = '/forecast';
       }
     } catch (error) {
       console.error('Error checking setup status:', error);
@@ -235,27 +235,17 @@ const App = () => {
               
               {/* Authentication routes */}
               <Route path="/login" element={
-                isAuthenticated ? <Navigate to={setupRequired ? "/setup" : "/forecast"} replace /> : <AuthFlow onAuthComplete={handleAuthComplete} />
+                isAuthenticated ? <Navigate to={user?.is_super_admin || !setupRequired ? "/forecast" : "/setup"} replace /> : <AuthFlow onAuthComplete={handleAuthComplete} />
               } />
               <Route path="/register" element={
-                isAuthenticated ? <Navigate to={setupRequired ? "/setup" : "/forecast"} replace /> : <RegisterPage />
+                isAuthenticated ? <Navigate to={user?.is_super_admin || !setupRequired ? "/forecast" : "/setup"} replace /> : <RegisterPage />
               } />
               
               {/* Setup wizard - requires authentication and admin role */}
               <Route path="/setup" element={
                 <AuthGuard isAuthenticated={isAuthenticated}>
                   <AdminGuard user={user}>
-                    {(() => {
-                      console.log('🔍 [Setup Route] setupWizardAccessible:', setupWizardAccessible);
-                      console.log('🔍 [Setup Route] setupRequired:', setupRequired);
-                      if (setupWizardAccessible) {
-                        console.log('🔍 [Setup Route] Rendering SetupWizard');
-                        return <SetupWizard />;
-                      } else {
-                        console.log('🔍 [Setup Route] setupWizardAccessible is false - redirecting to /forecast');
-                        return <Navigate to="/forecast" replace />;
-                      }
-                    })()}
+                    <SetupWizard />
                   </AdminGuard>
                 </AuthGuard>
               } />
@@ -264,7 +254,10 @@ const App = () => {
               <Route element={<MainLayout />}>
                 <Route path="forecast" element={
                   <AuthGuard isAuthenticated={isAuthenticated}>
-                    <ForecastGuard refreshSetupStatus={refreshSetupStatus}>
+                    <ForecastGuard
+                      refreshSetupStatus={refreshSetupStatus}
+                      unrestrictedAdmin={Boolean(user?.is_super_admin)}
+                    >
                       <ForecastPage />
                     </ForecastGuard>
                   </AuthGuard>

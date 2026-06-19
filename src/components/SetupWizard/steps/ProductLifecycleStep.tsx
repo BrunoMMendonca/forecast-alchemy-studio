@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 interface ProductLifecycleStepProps {
   orgStructure: any;
   safeSetOrgStructure: (updates: any) => void;
+  embedded?: boolean;
 }
 
 interface LifecycleMapping {
@@ -22,7 +23,8 @@ interface LifecycleMapping {
 
 export const ProductLifecycleStep: React.FC<ProductLifecycleStepProps> = ({
   orgStructure,
-  safeSetOrgStructure
+  safeSetOrgStructure,
+  embedded = false,
 }) => {
   const [lifecycleMappings, setLifecycleMappings] = useState<LifecycleMapping[]>([]);
   const [newValue, setNewValue] = useState('');
@@ -123,18 +125,18 @@ export const ProductLifecycleStep: React.FC<ProductLifecycleStepProps> = ({
   ];
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <Card className="border-0 shadow-lg">
+    <div className={embedded ? '' : 'max-w-6xl mx-auto'}>
+      <Card className={embedded ? 'border-0 bg-transparent shadow-none' : 'border-0 shadow-lg'}>
         <CardHeader>
           <CardTitle className="flex items-center gap-3">
             <Package className="h-6 w-6 text-blue-600" />
-            Product Lifecycle Configuration
+            Lifecycle value mapping
           </CardTitle>
           <p className="text-gray-600 dark:text-gray-400">
             Map your product lifecycle field values to the appropriate phases. Drag and drop items between phases or use the phase selector.
           </p>
         </CardHeader>
-        <CardContent className="space-y-8">
+        <CardContent className={embedded ? 'space-y-6 px-0 pb-0' : 'space-y-8'}>
           
           {/* Add New Mapping */}
           <div className="p-4 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
@@ -249,4 +251,4 @@ export const ProductLifecycleStep: React.FC<ProductLifecycleStepProps> = ({
       </Card>
     </div>
   );
-}; 
+};

@@ -5,10 +5,19 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
+import {
+  applyCleaningSnapshot,
+  canonicalizeTimeSeries
+} from './optimization/TimeSeriesCanonicalizer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const UPLOADS_DIR = path.join(__dirname, '../../uploads');
+const DEFAULT_RESOURCE_LIMITS = Object.freeze({
+  globalConcurrency: Math.max(1, Number(process.env.OPTIMIZATION_GLOBAL_CONCURRENCY || 4)),
+  perCompanyConcurrency: Math.max(1, Number(process.env.OPTIMIZATION_COMPANY_CONCURRENCY || 2)),
+  leaseTimeoutMs: Math.max(60000, Number(process.env.OPTIMIZATION_LEASE_TIMEOUT_MS || 900000))
+});
 
 // PostgreSQL query helpers for use with async/await
 const dbGet = async (sql, params = []) => {
@@ -27,38 +36,15 @@ function debugQuery(query, params) {
   console.log('[DEBUG PARAMS]', params);
 }
 
-// Helper function to apply cleaning metadata to data
-function applyCleaningMetadata(originalData, cleaningMetadata) {
-  if (!cleaningMetadata || !cleaningMetadata.activeCorrections) {
-    return originalData;
-  }
-
-  return originalData.map(item => {
-    const sku = item['Material Code'];
-    const date = item['Date'];
-    
-    const skuCorrections = cleaningMetadata.activeCorrections[sku];
-    if (!skuCorrections) {
-      return item;
-    }
-
-    const dateCorrection = skuCorrections[date];
-    if (!dateCorrection) {
-      return item;
-    }
-
-    // Apply the correction
-    return {
-      ...item,
-      Sales: dateCorrection.correctedValue,
-      note: dateCorrection.note
-    };
-  });
-}
-
-class OptimizationWorker {
-  constructor() {
-    this.gridOptimizer = new GridOptimizer();
+export class OptimizationWorker {
+  constructor({
+    gridOptimizer = new GridOptimizer(),
+    forecastGenerator = generateForecastsFromOptimizationResults,
+    resourceLimits = DEFAULT_RESOURCE_LIMITS
+  } = {}) {
+    this.gridOptimizer = gridOptimizer;
+    this.forecastGenerator = forecastGenerator;
+    this.resourceLimits = { ...DEFAULT_RESOURCE_LIMITS, ...resourceLimits };
     this.isRunning = false;
     this.currentJobId = null;
   }
@@ -74,7 +60,16 @@ class OptimizationWorker {
 
     try {
       debugQuery('UPDATE optimization_jobs SET status = $1, started_at = $2, updated_at = $3 WHERE id = $4', ['running', new Date().toISOString(), new Date().toISOString(), job.id]);
-      await dbRun('UPDATE optimization_jobs SET status = $1, started_at = $2, updated_at = $3 WHERE id = $4', ['running', new Date().toISOString(), new Date().toISOString(), job.id]);
+      const started = await dbRun(
+        `UPDATE optimization_jobs
+         SET status = 'running', started_at = COALESCE(started_at, $1), updated_at = $1
+         WHERE id = $2 AND company_id = $3 AND status IN ('pending', 'running')
+         RETURNING id`,
+        [new Date().toISOString(), job.id, job.company_id]
+      );
+      if (started.rowCount === 0) {
+        return;
+      }
 
       // Parse job data from the payload column
       let jobData;
@@ -103,7 +98,13 @@ class OptimizationWorker {
         jobData = {};
       }
       
-      let { data, modelTypes, optimizationType, sku } = jobData;
+      let {
+        data,
+        modelTypes,
+        optimizationType = job.method,
+        sku = job.sku_code,
+        metricWeights = null
+      } = jobData;
       
       // Get datasetId from job object or job data
       let datasetId = job.dataset_id;
@@ -111,6 +112,9 @@ class OptimizationWorker {
         datasetId = jobData.datasetId;
         console.log(`[Worker] Got datasetId from jobData: ${datasetId}`);
       }
+      const cycleId = job.sop_cycle_id || jobData.cycleId || null;
+      const salesZoneId = job.sales_zone_id || jobData.salesZoneId || null;
+      const cycleZoneId = job.cycle_zone_id || jobData.cycleZoneId || null;
       
       console.log(`[Worker] Job ${job.id} - dataset_id: ${datasetId}`);
       
@@ -124,8 +128,8 @@ class OptimizationWorker {
       });
 
       // NEW: If data is missing but datasetId is present, load from database
-      let frequency = null;
-      let seasonalPeriod = null;
+      let frequency = jobData.frequency || null;
+      let seasonalPeriod = jobData.seasonalPeriod || null;
       let columnMapping = null;
       
       if ((!data || data.length === 0) && datasetId) {
@@ -175,12 +179,6 @@ class OptimizationWorker {
                 console.log(`[Worker] Created column mapping:`, columnMapping);
               }
               
-              // Apply cleaning metadata if it exists
-              if (meta.cleaningMetadata && meta.cleaningMetadata.version === 1) {
-                console.log(`[Worker] Applying cleaning metadata from database for job ${job.id}`);
-                data = applyCleaningMetadata(data, meta.cleaningMetadata);
-                console.log(`[Worker] Applied ${Object.keys(meta.cleaningMetadata.activeCorrections || {}).length} SKU corrections from database`);
-              }
             }
             
             console.log(`[Worker] Loaded ${data.length} rows from database for dataset ${datasetId}`);
@@ -192,6 +190,8 @@ class OptimizationWorker {
       if (!data || data.length === 0) {
         throw new Error('No data provided for optimization');
       }
+
+      data = applyCleaningSnapshot(data, jobData.cleaningSnapshot || {});
 
       // Filter data by SKU if specified
       if (sku && data.length > 0) {
@@ -221,6 +221,43 @@ class OptimizationWorker {
         
         console.log(`[Worker] Filtered data for SKU ${sku}: ${originalLength} → ${data.length} rows`);
       }
+
+      const canonicalSeries = canonicalizeTimeSeries(data, {
+        frequency,
+        duplicatePolicy: 'sum',
+        missingPeriodPolicy: 'zero'
+      });
+      data = canonicalSeries.data;
+      const evaluationSnapshot = {
+        version: 1,
+        datasetId: Number(datasetId),
+        cycleId: Number(cycleId),
+        cycleZoneId: Number(cycleZoneId),
+        salesZoneId: Number(salesZoneId),
+        sku,
+        cleaningRevision: Number(jobData.cleaningRevision || 0),
+        cleaningSnapshotHash: jobData.cleaningSnapshotHash || null,
+        canonicalSeries: canonicalSeries.snapshot,
+        cycleConfiguration: jobData.cycleConfiguration || {},
+        evaluationConfig: jobData.evaluationConfig || {},
+        reproducibility: {
+          contractVersion: 1,
+          codeVersion: process.env.GIT_COMMIT || process.env.APP_VERSION || '0.0.0',
+          randomSeed: Number(jobData.evaluationConfig?.randomSeed || 42),
+          featureSchema: {
+            target: 'Sales',
+            timestamp: 'Date',
+            entity: 'Material Code',
+            exogenous: []
+          },
+          exogenousData: {
+            available: false,
+            fields: []
+          },
+          artifactFormat: 'forecast-alchemy-model/v1',
+          artifactReference: null
+        }
+      };
 
       // Data quality analysis
       const salesValues = data.map(d => {
@@ -268,11 +305,48 @@ class OptimizationWorker {
       let results;
       const progressCallback = async (progress) => {
         // Update progress in the database
-        await dbRun('UPDATE optimization_jobs SET progress = $1, updated_at = $2 WHERE id = $3', [progress.percentage, new Date().toISOString(), job.id]);
+        const update = await dbRun(
+          `UPDATE optimization_jobs
+           SET progress = $1, updated_at = $2
+           WHERE id = $3 AND status = 'running'`,
+          [progress.percentage, new Date().toISOString(), job.id]
+        );
+        if (update.rowCount === 0) {
+          const error = new Error('Optimization was cancelled.');
+          error.code = 'OPTIMIZATION_CANCELLED';
+          throw error;
+        }
+      };
+      const shouldCancel = async () => {
+        const heartbeat = await dbGet(
+          `UPDATE optimization_jobs
+           SET updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1 AND company_id = $2 AND status = 'running'
+           RETURNING status`,
+          [job.id, job.company_id]
+        );
+        if (heartbeat) return false;
+        const current = await dbGet(
+          'SELECT status FROM optimization_jobs WHERE id = $1 AND company_id = $2',
+          [job.id, job.company_id]
+        );
+        return !current || current.status === 'cancelled';
       };
       
       if (optimizationType === 'grid') {
-        results = await this.gridOptimizer.runGridSearch(data, modelTypes, progressCallback, frequency, seasonalPeriod);
+        results = await this.gridOptimizer.runGridSearch(
+          data,
+          modelTypes,
+          progressCallback,
+          frequency,
+          seasonalPeriod,
+          metricWeights,
+          jobData.evaluationConfig || {},
+          { shouldCancel }
+        );
+        evaluationSnapshot.evaluationConfig = results.evaluationConfig;
+        evaluationSnapshot.evaluationPlans = results.evaluationPlans;
+        evaluationSnapshot.demandProfile = results.demandProfile;
       } else if (optimizationType === 'ai') {
         throw new Error('AI optimization jobs are disabled. Use grid optimization.');
       } else {
@@ -284,85 +358,218 @@ class OptimizationWorker {
       const failedResults = results.results.filter(r => !r.success);
 
       console.log(`[Worker] ✅ Optimization completed for SKU ${sku}: ${successfulResults.length} successful, ${failedResults.length} failed`);
-
-      // Generate forecasts for successful optimizations
-      if (successfulResults.length > 0) {
-        try {
-          console.log(`[Worker] 🚀 Generating forecasts for ${successfulResults.length} successful optimizations`);
-          await generateForecastsFromOptimizationResults(data, successfulResults, sku, datasetId, job.optimizationId, frequency, job);
-          console.log(`[Worker] ✅ Forecasts generated and stored successfully`);
-        } catch (forecastError) {
-          console.error(`[Worker] ❌ Failed to generate forecasts:`, forecastError.message);
-          // Don't fail the optimization job if forecast generation fails
-        }
+      if (successfulResults.length === 0) {
+        throw new Error(`All ${failedResults.length} model configurations failed`);
       }
+      if (await shouldCancel()) {
+        const error = new Error('Optimization was cancelled.');
+        error.code = 'OPTIMIZATION_CANCELLED';
+        throw error;
+      }
+      evaluationSnapshot.metricWeights = successfulResults[0]?.metricWeights || {};
+      evaluationSnapshot.objective = successfulResults[0]?.objective || {};
+      evaluationSnapshot.comparisonContextHash = crypto
+        .createHash('sha256')
+        .update(JSON.stringify({
+          companyId: job.company_id,
+          cycleId,
+          cycleZoneId,
+          datasetId,
+          sku,
+          batchId: job.batch_id,
+          cleaningSnapshotHash: jobData.cleaningSnapshotHash,
+          seriesHash: canonicalSeries.snapshot.seriesHash,
+          evaluationConfig: results.evaluationConfig,
+          metricWeights: evaluationSnapshot.metricWeights,
+          objective: evaluationSnapshot.objective
+        }))
+        .digest('hex');
 
       // Store optimization results in the new table
       const resultData = {
         parameters: results.results.map(r => r.parameters).filter(Boolean),
-        scores: results.results.map(r => ({ modelType: r.modelType, accuracy: r.accuracy, rmse: r.rmse, mape: r.mape, mae: r.mae})).filter(Boolean),
+        scores: results.results.map(r => ({
+          modelType: r.modelType,
+          accuracy: r.accuracy,
+          rmse: r.rmse,
+          mape: r.mape,
+          mae: r.mae,
+          wape: r.wape,
+          mase: r.mase,
+          rmsse: r.rmsse,
+          bias: r.bias,
+          biasPercent: r.biasPercent,
+          compositeScore: r.compositeScore,
+          objectiveLoss: r.objectiveLoss,
+          metricWeights: r.metricWeights,
+          objective: r.objective,
+          evaluationStage: r.evaluationStage,
+          isParameterWinner: Boolean(r.isParameterWinner),
+          tuningMetrics: r.tuningMetrics || null,
+          intervalCalibration: r.intervalCalibration || null,
+          success: r.success,
+          error: r.error
+        })).filter(Boolean),
         forecasts: results.results.map(r => r.forecast).filter(Boolean)
       };
       
-      await dbRun('INSERT INTO optimization_results (job_id, company_id, parameters, scores, forecasts) VALUES ($1, $2, $3, $4, $5)', 
-        [job.id, job.company_id, JSON.stringify(resultData.parameters), JSON.stringify(resultData.scores), JSON.stringify(resultData.forecasts)]);
-      
-      await dbRun('UPDATE optimization_jobs SET status = $1, progress = 100, completed_at = $2, updated_at = $3 WHERE id = $4', 
-        ['completed', new Date().toISOString(), new Date().toISOString(), job.id]);
+      const resultValues = [
+        job.optimization_hash,
+        jobData.requestedModelId || modelTypes?.[0],
+        optimizationType,
+        JSON.stringify(resultData.parameters),
+        JSON.stringify(resultData.scores),
+        JSON.stringify(resultData.forecasts),
+        JSON.stringify(evaluationSnapshot),
+        job.id,
+        job.company_id
+      ];
+      const client = await pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        const lockedJob = await client.query(
+          `SELECT status
+           FROM optimization_jobs
+           WHERE id = $1 AND company_id = $2
+           FOR UPDATE`,
+          [job.id, job.company_id]
+        );
+        if (lockedJob.rows[0]?.status === 'cancelled') {
+          const error = new Error('Optimization was cancelled.');
+          error.code = 'OPTIMIZATION_CANCELLED';
+          throw error;
+        }
+
+        const winningResult = successfulResults[0];
+        console.log(`[Worker] 🚀 Generating forecast for winning ${winningResult.modelType} configuration`);
+        const generatedArtifacts = await this.forecastGenerator(
+          data,
+          [winningResult],
+          sku,
+          datasetId,
+          job.optimization_id,
+          frequency,
+          seasonalPeriod,
+          {
+            ...job,
+            sales_zone_id: salesZoneId,
+            cycle_zone_id: cycleZoneId
+          },
+          client
+        );
+        evaluationSnapshot.reproducibility.artifactReference = {
+          storage: 'optimization_results.evaluation_snapshot',
+          inline: true,
+          artifacts: generatedArtifacts
+        };
+        resultValues[6] = JSON.stringify(evaluationSnapshot);
+
+        const updatedResult = await client.query(
+          `UPDATE optimization_results
+           SET hash = $1,
+               model_id = $2,
+               method = $3,
+               parameters = $4,
+               scores = $5,
+               forecasts = $6,
+               evaluation_snapshot = $7,
+               evaluation_version = 1,
+               evaluation_kind = 'canonical',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE job_id = $8 AND company_id = $9`,
+          resultValues
+        );
+        if (updatedResult.rowCount === 0) {
+          await client.query(
+            `INSERT INTO optimization_results (
+             hash, model_id, method, parameters, scores, forecasts,
+               evaluation_snapshot, evaluation_version, evaluation_kind,
+               job_id, company_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 1, 'canonical', $8, $9)`,
+            resultValues
+          );
+        }
+
+        const completedAt = new Date().toISOString();
+        await client.query(
+          `UPDATE optimization_jobs
+           SET status = 'completed', progress = 100, completed_at = $1,
+               updated_at = $1, error = NULL
+           WHERE id = $2 AND company_id = $3`,
+          [completedAt, job.id, job.company_id]
+        );
+        if (job.cycle_zone_id) {
+          await client.query(
+            `UPDATE forecast_cycle_zones fcz
+             SET status = CASE
+               WHEN EXISTS (
+                 SELECT 1 FROM optimization_jobs oj
+                 WHERE oj.cycle_zone_id = fcz.id AND oj.status IN ('pending', 'running')
+               ) THEN 'optimizing'
+               ELSE 'review'
+             END,
+             updated_at = CURRENT_TIMESTAMP
+             WHERE fcz.id = $1 AND fcz.company_id = $2`,
+            [job.cycle_zone_id, job.company_id]
+          );
+        }
+        await client.query('COMMIT');
+        console.log('[Worker] ✅ Winner forecast, result, and job completion committed');
+      } catch (transactionError) {
+        await client.query('ROLLBACK');
+        throw transactionError;
+      } finally {
+        client.release();
+      }
 
     } catch (error) {
+      if (error.code === 'OPTIMIZATION_CANCELLED') {
+        console.log(`[Worker] Job ${job.id} cancelled cooperatively`);
+        await dbRun(
+          `UPDATE optimization_jobs
+           SET status = 'cancelled', completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
+               updated_at = CURRENT_TIMESTAMP, error = NULL
+           WHERE id = $1 AND company_id = $2 AND status <> 'completed'`,
+          [job.id, job.company_id]
+        );
+        if (job.cycle_zone_id) {
+          await dbRun(
+            `UPDATE forecast_cycle_zones fcz
+             SET status = CASE
+               WHEN EXISTS (
+                 SELECT 1 FROM optimization_jobs oj
+                 WHERE oj.cycle_zone_id = fcz.id AND oj.status IN ('pending', 'running')
+               ) THEN 'optimizing'
+               ELSE 'ready'
+             END,
+             updated_at = CURRENT_TIMESTAMP
+             WHERE fcz.id = $1 AND fcz.company_id = $2 AND fcz.status <> 'finalized'`,
+            [job.cycle_zone_id, job.company_id]
+          );
+        }
+        return;
+      }
       console.error(`[Worker] ❌ Job ${job.id} failed:`, error.message);
-      await dbRun('UPDATE optimization_jobs SET status = $1, completed_at = $2, updated_at = $3, error = $4 WHERE id = $5', ['failed', new Date().toISOString(), new Date().toISOString(), error.message, job.id]);
+      const actionableError = error.code
+        ? `[${error.code}] ${error.message}`
+        : error.message;
+      await dbRun(
+        `UPDATE optimization_jobs
+         SET status = 'failed', completed_at = $1, updated_at = $1, error = $2
+         WHERE id = $3 AND company_id = $4 AND status <> 'cancelled'`,
+        [new Date().toISOString(), actionableError, job.id, job.company_id]
+      );
+      if (job.cycle_zone_id) {
+        await dbRun(
+          `UPDATE forecast_cycle_zones
+           SET status = 'stale', updated_at = CURRENT_TIMESTAMP
+           WHERE id = $1 AND company_id = $2 AND status <> 'finalized'`,
+          [job.cycle_zone_id, job.company_id]
+        );
+      }
     } finally {
       this.isRunning = false;
       this.currentJobId = null;
-    }
-  }
-
-  // AI Optimization logic remains largely the same, but needs to accept the progress callback
-  async runAIOptimization(data, modelTypes, progressCallback) {
-    results = await this.gridOptimizer.runGridSearch(
-      data, 
-      modelTypes,
-      (progress) => progressCallback({ ...progress, phase: 'analysis' }) 
-    );
-
-    const promisingRanges = this.analyzePromisingRanges(results.results);
-    const focusedResults = await this.runFocusedGridSearch(data, modelTypes, promisingRanges, progressCallback);
-
-    return {
-      type: 'ai',
-      results: focusedResults.results,
-      bestResult: focusedResults.bestResult,
-      summary: focusedResults.summary,
-      topResults: this.gridOptimizer.getTopResults(focusedResults.results, 5),
-      modelBreakdown: this.getModelBreakdown(focusedResults.results),
-      aiInsights: {
-        promisingRanges,
-        confidence: this.calculateAIConfidence(focusedResults.results)
-      }
-    };
-  }
-
-  // Focused grid search also needs the progress callback
-  async runFocusedGridSearch(data, modelTypes, promisingRanges, progressCallback) {
-    const focusedGrids = {};
-    for (const [modelType, ranges] of Object.entries(promisingRanges)) {
-      focusedGrids[modelType] = {};
-      for (const [param, range] of Object.entries(ranges)) {
-        const step = (range.max - range.min) / 4 || 0.1;
-        focusedGrids[modelType][param] = [range.min, range.min + step, range.min + 2*step, range.min + 3*step, range.max];
-      }
-    }
-
-    const originalGrids = this.gridOptimizer.getParameterGrids;
-    this.gridOptimizer.getParameterGrids = () => focusedGrids;
-
-    try {
-      const results = await this.gridOptimizer.runGridSearch(data, modelTypes, (progress) => progressCallback({ ...progress, phase: 'refinement' }));
-      return results;
-    } finally {
-      this.gridOptimizer.getParameterGrids = originalGrids;
     }
   }
 
@@ -372,8 +579,7 @@ class OptimizationWorker {
     }
 
     try {
-      // Get any pending job (the job will contain the company_id and user_id)
-      const job = await dbGet('SELECT oj.*, ores.parameters, ores.scores, ores.forecasts FROM optimization_jobs oj LEFT JOIN optimization_results ores ON oj.id = ores.job_id WHERE oj.status = $1 ORDER BY oj.created_at ASC LIMIT 1', ['pending']);
+      const job = await this.claimNextJob();
       if (job) {
         await this.processJob(job);
       }
@@ -382,81 +588,88 @@ class OptimizationWorker {
     }
   }
 
+  async recoverAbandonedJobs(
+    queryable = pgPool,
+    {
+      staleBefore = new Date(Date.now() - this.resourceLimits.leaseTimeoutMs),
+      jobIds = null
+    } = {}
+  ) {
+    const result = await queryable.query(
+      `UPDATE optimization_jobs
+       SET status = 'pending',
+           started_at = NULL,
+           progress = 0,
+           error = 'Recovered after worker lease expired.',
+           updated_at = CURRENT_TIMESTAMP
+       WHERE status = 'running'
+         AND updated_at < $1
+         AND ($2::int[] IS NULL OR id = ANY($2::int[]))
+       RETURNING id`,
+      [staleBefore.toISOString(), jobIds]
+    );
+    return result.rows;
+  }
+
+  async claimNextJob() {
+    const client = await pgPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1)', [76120419]);
+      await this.recoverAbandonedJobs(client);
+      const candidate = await client.query(
+        `SELECT pending.id
+         FROM optimization_jobs pending
+         WHERE pending.status = 'pending'
+           AND (
+             SELECT COUNT(*)
+             FROM optimization_jobs running
+             WHERE running.status = 'running'
+           ) < $1
+           AND (
+             SELECT COUNT(*)
+             FROM optimization_jobs company_running
+             WHERE company_running.status = 'running'
+               AND company_running.company_id = pending.company_id
+           ) < $2
+         ORDER BY pending.priority ASC, pending.created_at ASC
+         FOR UPDATE OF pending SKIP LOCKED
+         LIMIT 1`,
+        [
+          this.resourceLimits.globalConcurrency,
+          this.resourceLimits.perCompanyConcurrency
+        ]
+      );
+      if (candidate.rows.length === 0) {
+        await client.query('COMMIT');
+        return null;
+      }
+      const claimed = await client.query(
+        `UPDATE optimization_jobs
+         SET status = 'running',
+             started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND status = 'pending'
+         RETURNING *`,
+        [candidate.rows[0].id]
+      );
+      await client.query('COMMIT');
+      return claimed.rows[0] || null;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   startPolling(interval = 5000) { // Poll every 5 seconds
 
     // Poll immediately, then set interval
-    this.pollForJobs(); 
+    this.pollForJobs();
     setInterval(() => this.pollForJobs(), interval);
   }
 
-  // Analyze promising parameter ranges from initial results
-  analyzePromisingRanges(results) {
-    const ranges = {};
-    const modelGroups = {};
-    for (const result of results) {
-      if (!result.success) continue;
-      if (!modelGroups[result.modelType]) {
-        modelGroups[result.modelType] = [];
-      }
-      modelGroups[result.modelType].push(result);
-    }
-    for (const [modelType, modelResults] of Object.entries(modelGroups)) {
-      if (modelResults.length === 0) continue;
-      modelResults.sort((a, b) => b.accuracy - a.accuracy);
-      const topResults = modelResults.slice(0, Math.max(1, Math.floor(modelResults.length * 0.2)));
-      const paramRanges = {};
-      const params = Object.keys(topResults[0].parameters);
-      for (const param of params) {
-        if (typeof topResults[0].parameters[param] !== 'number') continue;
-        const values = topResults.map(r => r.parameters[param]);
-        paramRanges[param] = {
-          min: Math.min(...values),
-          max: Math.max(...values),
-          avg: values.reduce((sum, v) => sum + v, 0) / values.length
-        };
-      }
-      ranges[modelType] = paramRanges;
-    }
-    return ranges;
-  }
-  
-  // Calculate AI confidence based on result consistency
-  calculateAIConfidence(results) {
-    const successfulResults = results.filter(r => r.success);
-    if (successfulResults.length === 0) return 0;
-    const accuracies = successfulResults.map(r => r.accuracy);
-    const meanAccuracy = accuracies.reduce((sum, acc) => sum + acc, 0) / accuracies.length;
-    const consistency = 1 - (this.gridOptimizer.calculateStandardDeviation(accuracies) / meanAccuracy);
-    const accuracyFactor = meanAccuracy / 100;
-    return Math.min(95, Math.max(5, (consistency * 0.6 + accuracyFactor * 0.4) * 100));
-  }
-
-  // Get breakdown of results by model type
-  getModelBreakdown(results) {
-    const breakdown = {};
-    for (const result of results) {
-      if (!result.success) continue;
-      if (!breakdown[result.modelType]) {
-        breakdown[result.modelType] = {
-          count: 0,
-          bestAccuracy: 0,
-          avgAccuracy: 0,
-          accuracies: []
-        };
-      }
-      breakdown[result.modelType].count++;
-      breakdown[result.modelType].accuracies.push(result.accuracy);
-      breakdown[result.modelType].bestAccuracy = Math.max(
-        breakdown[result.modelType].bestAccuracy,
-        result.accuracy
-      );
-    }
-    for (const modelType in breakdown) {
-      const accuracies = breakdown[modelType].accuracies;
-      breakdown[modelType].avgAccuracy = accuracies.reduce((sum, acc) => sum + acc, 0) / accuracies.length;
-    }
-    return breakdown;
-  }
 }
 
 // Add this helper if not present
@@ -472,11 +685,12 @@ function getSeasonalPeriodsFromFrequency(frequency) {
 }
 
 // Generate forecast hash for forecast deduplication
-function generateForecastHash(companyId, datasetId, sku, modelId, methodType, periods, parameters, optimizationId = null) {
+function generateForecastHash(companyId, datasetId, cycleId, sku, modelId, methodType, periods, parameters, optimizationId = null) {
   // Create hash input object
   const hashInput = {
     companyId,
     datasetId,
+    cycleId,
     sku,
     modelId,
     methodType,
@@ -492,12 +706,34 @@ function generateForecastHash(companyId, datasetId, sku, modelId, methodType, pe
 /**
  * Generate forecasts from optimization results and store them
  */
-async function generateForecastsFromOptimizationResults(data, optimizationResults, sku, datasetId, optimizationId, frequency = 'monthly', job = null) {
+async function generateForecastsFromOptimizationResults(
+  data,
+  optimizationResults,
+  sku,
+  datasetId,
+  optimizationId,
+  frequency = 'monthly',
+  datasetSeasonalPeriod = null,
+  job = null,
+  queryable = pgPool
+) {
   try {
+    const modelArtifacts = [];
+    const queryGet = async (sql, params = []) => {
+      const result = await queryable.query(sql, params);
+      return result.rows[0];
+    };
+    const queryRun = (sql, params = []) => queryable.query(sql, params);
+    const cycleId = job?.sop_cycle_id || job?.payload?.cycleId;
+    const salesZoneId = job?.sales_zone_id || job?.payload?.salesZoneId;
+    const cycleZoneId = job?.cycle_zone_id || job?.payload?.cycleZoneId;
+    if (!cycleId) {
+      throw new Error('Forecast generation requires a forecast cycle');
+    }
     // Get forecast periods from settings (default to 12 months)
     let forecastPeriods = [12];
     try {
-      const forecastPeriodsResult = await dbGet("SELECT value FROM user_settings WHERE company_id = $1 AND user_id = $2 AND key = 'global_forecastPeriods'", [job?.company_id || 1, job?.user_id || 1]);
+      const forecastPeriodsResult = await queryGet("SELECT value FROM user_settings WHERE company_id = $1 AND user_id = $2 AND key = 'global_forecastPeriods'", [job?.company_id, job?.user_id]);
       if (forecastPeriodsResult) {
         try {
           const parsed = JSON.parse(forecastPeriodsResult.value);
@@ -510,15 +746,9 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
       console.warn('[Worker] Could not get forecast periods from settings, using default:', e.message);
     }
 
-    // Get company ID from settings (default to 'default_company')
-    let companyId = 'default_company';
-    try {
-      const companyIdResult = await dbGet("SELECT value FROM user_settings WHERE company_id = $1 AND user_id = $2 AND key = 'global_companyId'", [job?.company_id || 1, job?.user_id || 1]);
-      if (companyIdResult) {
-        companyId = companyIdResult.value || 'default_company';
-      }
-    } catch (e) {
-      console.warn('[Worker] Could not get company ID from settings, using default:', e.message);
+    const companyId = job?.company_id;
+    if (!companyId) {
+      throw new Error('Forecast generation requires company context');
     }
 
     // Filter data for the specific SKU
@@ -563,8 +793,9 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
         }
 
         // Get seasonal period for seasonal models
-        const seasonalPeriod = bestParameters.seasonalPeriod || 
-          (modelId.includes('seasonal') || modelId === 'holt_winters' || modelId === 'sarima' ? 12 : 1);
+        const seasonalPeriod = bestParameters.seasonalPeriod
+          || datasetSeasonalPeriod
+          || getSeasonalPeriodsFromFrequency(frequency);
 
         // Create model instance with optimized parameters
         const instance = await modelFactory.createModel(modelId, bestParameters, seasonalPeriod);
@@ -577,7 +808,16 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
         });
 
         // Train the model
-        await instance.train(sortedData);
+        await instance.fit(sortedData, {
+          seasonalPeriod,
+          featureSchema: {
+            target: 'Sales',
+            timestamp: 'Date',
+            entity: 'Material Code',
+            exogenous: []
+          }
+        });
+        modelArtifacts.push(instance.serialize());
 
         // Generate forecasts for each period
         for (const period of forecastPeriods) {
@@ -588,22 +828,22 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
               const nextDate = new Date(lastDate);
               switch (frequency) {
                 case 'daily':
-                  nextDate.setDate(nextDate.getDate() + i);
+                  nextDate.setUTCDate(nextDate.getUTCDate() + i);
                   break;
                 case 'weekly':
-                  nextDate.setDate(nextDate.getDate() + (i * 7));
+                  nextDate.setUTCDate(nextDate.getUTCDate() + (i * 7));
                   break;
                 case 'monthly':
-                  nextDate.setMonth(nextDate.getMonth() + i);
+                  nextDate.setUTCMonth(nextDate.getUTCMonth() + i);
                   break;
                 case 'quarterly':
-                  nextDate.setMonth(nextDate.getMonth() + (i * 3));
+                  nextDate.setUTCMonth(nextDate.getUTCMonth() + (i * 3));
                   break;
                 case 'yearly':
-                  nextDate.setFullYear(nextDate.getFullYear() + i);
+                  nextDate.setUTCFullYear(nextDate.getUTCFullYear() + i);
                   break;
                 default:
-                  nextDate.setMonth(nextDate.getMonth() + i);
+                  nextDate.setUTCMonth(nextDate.getUTCMonth() + i);
               }
               forecastDates.push(nextDate.toISOString().split('T')[0]);
             }
@@ -614,16 +854,26 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
             // Format predictions
             const formattedPredictions = predictions.map((value, i) => ({
               date: forecastDates[i],
-              value: Math.round(Number(value) || 0)
+              value: Math.round(Number(value) || 0),
+              confidence: result.intervalCalibration
+                ? {
+                    lower: Math.max(
+                      0,
+                      Number(value)
+                        + result.intervalCalibration.residualMean
+                        - (1.96 * result.intervalCalibration.residualStdDev)
+                    ),
+                    upper: Math.max(
+                      0,
+                      Number(value)
+                        + result.intervalCalibration.residualMean
+                        + (1.96 * result.intervalCalibration.residualStdDev)
+                    ),
+                    level: result.intervalCalibration.confidenceLevel,
+                    method: result.intervalCalibration.method
+                  }
+                : undefined
             }));
-
-            // Calculate accuracy metrics
-            const recentActual = sortedData.slice(-Math.min(10, sortedData.length)).map(d => d['Sales'] || d['sales']);
-            const syntheticPredicted = predictions.slice(0, recentActual.length);
-            
-            const accuracy = recentActual.length > 0 ? 
-              Math.max(0, 100 - Math.abs((recentActual[recentActual.length - 1] - syntheticPredicted[syntheticPredicted.length - 1]) / recentActual[recentActual.length - 1] * 100)) : 
-              0;
 
             // Create forecast result structure
             const methodId = `${method}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
@@ -650,10 +900,10 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
             };
 
             // Generate forecast hash for deduplication
-            const forecastHash = generateForecastHash(companyId, datasetId, sku, modelId, method, period, bestParameters, optimizationId);
+            const forecastHash = generateForecastHash(companyId, datasetId, cycleId, sku, modelId, method, period, bestParameters, optimizationId);
             
             // Check if forecast with same hash already exists
-            const existingForecast = await dbGet(
+            const existingForecast = await queryGet(
               "SELECT id, is_final_forecast FROM forecasts WHERE forecast_hash = $1 ORDER BY generated_at DESC LIMIT 1",
               [forecastHash]
             );
@@ -665,15 +915,22 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
 
             // Store forecast in database
             try {
-              await dbRun(`
+              await queryRun(`
                 INSERT INTO forecasts (
-                  company_id, dataset_id, sku_id, model_id, method_id, period_id, 
+                  company_id, dataset_id, sop_cycle_id, sales_zone_id, cycle_zone_id,
+                  sku_id, model_id, method_id, period_id,
                   method_type, periods, parameters, predictions, 
                   optimization_id, job_id, forecast_hash, is_final_forecast, generated_at
-                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                ) VALUES (
+                  $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                  $11, $12, $13, $14, $15, $16, $17, $18
+                )
               `, [
-                job?.company_id || 1, // company_id - from job context
+                job.company_id,
                 datasetId, // dataset_id - passed directly
+                cycleId,
+                salesZoneId,
+                cycleZoneId,
                 null, // sku_id - should be looked up from sku code
                 null, // model_id - should be looked up from model name
                 methodId,
@@ -684,7 +941,7 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
                 
                 JSON.stringify(formattedPredictions),
                 optimizationId,
-                null, // job_id - could be added if needed
+                job?.id || null,
                 forecastHash,
                 false, // is_final_forecast - default to false, can be set via API
                 new Date().toISOString()
@@ -692,40 +949,23 @@ async function generateForecastsFromOptimizationResults(data, optimizationResult
               console.log(`[Worker] ✅ Stored forecast for ${sku}/${modelId}/${method}/${period} months in database (hash: ${forecastHash.slice(0, 8)}...)`);
             } catch (err) {
               if (err.code === '23505') { // PostgreSQL unique constraint violation
-                console.error(`[Worker] Unique constraint violation - final forecast already exists for ${companyId}/${datasetId}/${sku}`);
-              } else {
-                console.error(`[Worker] Error storing forecast in database:`, err);
+                throw new Error(`Forecast already exists for ${companyId}/${datasetId}/${sku}`);
               }
+              throw err;
             }
 
           } catch (periodError) {
             console.error(`[Worker] Error generating forecast for period ${period}:`, periodError.message);
+            throw periodError;
           }
         }
 
       } catch (modelError) {
         console.error(`[Worker] Error generating forecast for model ${result.modelType}:`, modelError.message);
+        throw modelError;
       }
     }
-
-    // Clean up old forecasts with different strategies for final vs non-final forecasts
-    try {
-      const ninetyDaysAgo = new Date();
-      ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
-      
-      // Delete non-final forecasts older than 90 days
-      await dbRun(`
-        DELETE FROM forecasts 
-        WHERE generated_at < $1 AND is_final_forecast = false AND optimization_id IS NOT NULL
-      `, [ninetyDaysAgo.toISOString()]);
-      console.log('[Worker] ✅ Cleaned up old non-final forecasts (90+ days)');
-      
-      // Note: Final forecasts (isFinalForecast = true) are kept indefinitely for demand planning accuracy
-      // They should only be deleted manually or through specific business logic
-      
-    } catch (cleanupError) {
-      console.error('[Worker] Error in forecast cleanup:', cleanupError);
-    }
+    return modelArtifacts;
 
   } catch (error) {
     console.error('[Worker] Error in generateForecastsFromOptimizationResults:', error);
@@ -739,4 +979,6 @@ async function main() {
     worker.startPolling();
 }
 
-main().catch(console.error);
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  main().catch(console.error);
+}

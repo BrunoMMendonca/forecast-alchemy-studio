@@ -8,6 +8,7 @@ import { GlobalSettings } from '@/types/globalSettings';
 import { CsvUploadResult } from '@/components/CsvImportWizard';
 import { ForecastResult } from '@/types/forecast';
 import { useSKUStore } from '@/store/skuStore';
+import type { ForecastCycle } from '@/types/forecastCycle';
 
 interface ForecastPageContext {
   summary: JobSummary;
@@ -25,6 +26,8 @@ interface ForecastPageContext {
   isAutoLoading: boolean;
   models: any;
   updateModel: (model: any) => void;
+  activeCycle: ForecastCycle | null;
+  setActiveCycle: (cycle: ForecastCycle | null) => void;
 }
 
 const ForecastPage = () => {
@@ -46,7 +49,8 @@ const ForecastPage = () => {
     setBatchId,
     isAutoLoading,
     models,
-    updateModel
+    updateModel,
+    activeCycle,
   } = context;
 
   // State hooks
@@ -58,7 +62,7 @@ const ForecastPage = () => {
   }, [processedDataInfo]);
   
   // Data handlers now get all setters from context
-  const { processNewData, createAllJobs: originalCreateAllJobs, handleImportDataCleaning, handleManualEditDataCleaning } = useDataHandlers({
+  const { createAllJobs: originalCreateAllJobs } = useDataHandlers({
     setCurrentStep,
     setProcessedDataInfo,
     setForecastResults,
@@ -67,15 +71,9 @@ const ForecastPage = () => {
     onFileNameChange: () => {}, // Not used in this context
     lastImportFileName: null,
     lastImportTime: null,
-    processedDataInfo // Add canonical datasetId access
+    processedDataInfo,
+    activeCycleId: activeCycle?.id,
   });
-
-  // Wrapper for createAllJobs that updates the global batchId and passes it to job creation
-  const createAllJobs = useCallback(async (result: CsvUploadResult) => {
-    const newBatchId = Date.now().toString();
-    setBatchId(newBatchId);
-    await originalCreateAllJobs(result, newBatchId);
-  }, [originalCreateAllJobs, setBatchId]);
 
   const handleAIFailure = useCallback((errorMessage: string) => {
     toast({
@@ -86,23 +84,17 @@ const ForecastPage = () => {
     setAiError(errorMessage);
   }, [setAiError]);
 
-  // Wrapper function that handles both data processing and job creation
   const handleConfirm = useCallback(async (result: CsvUploadResult, isExistingData: boolean = false) => {
-    // Set the processed data info but don't automatically navigate to next step
-    // This allows the CSV import wizard to stay on the upload step for multiple imports
     if (setProcessedDataInfo) {
-      setProcessedDataInfo(result);
+      setProcessedDataInfo({
+        ...result,
+        resultsStale: result.resultsStale ?? !isExistingData,
+        workspaceStatus: result.workspaceStatus || 'imported',
+      });
     }
     setForecastResults([]);
-    
-    // Only create jobs for new data uploads, not when loading existing data
-    if (!isExistingData) {
-      // Then create the jobs in the background
-      const newBatchId = Date.now().toString();
-      setBatchId(newBatchId);
-      await originalCreateAllJobs(result, newBatchId);
-    }
-  }, [setProcessedDataInfo, setForecastResults, originalCreateAllJobs, setBatchId]);
+    setCurrentStep(isExistingData ? 1 : 1);
+  }, [setProcessedDataInfo, setForecastResults, setCurrentStep]);
 
   // Handle data cleaning - DO NOT update the canonical datasetId
   const handleDataCleaning = useCallback((data: any[], changedSKUs?: string[], datasetId?: number) => {
@@ -114,13 +106,20 @@ const ForecastPage = () => {
       setProcessedDataInfo({ ...processedDataInfo });
     }
     
-    // Create jobs for changed SKUs
-    if (changedSKUs && changedSKUs.length > 0) {
-      changedSKUs.forEach(sku => {
-        handleManualEditDataCleaning(sku, datasetId, data);
-      });
+    if (activeCycle?.id && processedDataInfo?.salesZoneId) {
+      fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(localStorage.getItem('sessionToken')
+            ? { Authorization: `Bearer ${localStorage.getItem('sessionToken')}` }
+            : {}),
+        },
+        body: JSON.stringify({ status: 'stale', staleSkus: changedSKUs || [] }),
+      }).catch(error => console.error('Failed to mark cycle-zone results stale:', error));
+      setProcessedDataInfo({ ...processedDataInfo, resultsStale: true, workspaceStatus: 'stale' });
     }
-  }, [processedDataInfo, setProcessedDataInfo, handleManualEditDataCleaning]);
+  }, [activeCycle, processedDataInfo, setProcessedDataInfo]);
   
   // Add a useEffect to log when processedDataInfo changes
   useEffect(() => {
@@ -131,8 +130,36 @@ const ForecastPage = () => {
 
   // Add a wrapper for handleImportDataCleaning to accept the new data parameter
   const handleImportDataCleaningWrapper = useCallback((skus: string[], datasetId?: number, data?: any[]) => {
-    handleImportDataCleaning(skus, datasetId, data);
-  }, [handleImportDataCleaning]);
+    handleDataCleaning(data || [], skus, datasetId);
+  }, [handleDataCleaning]);
+
+  const handleRunOptimization = useCallback(async () => {
+    if (!processedDataInfo?.datasetId) return;
+    if (!activeCycle?.id) {
+      toast({
+        variant: 'destructive',
+        title: 'Choose a forecast cycle',
+        description: 'Create or select a cycle before running optimization.',
+      });
+      return;
+    }
+    const newBatchId = Date.now().toString();
+    setBatchId(newBatchId);
+    await originalCreateAllJobs(processedDataInfo, newBatchId);
+    if (!processedDataInfo.salesZoneId) return;
+    await fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(localStorage.getItem('sessionToken')
+          ? { Authorization: `Bearer ${localStorage.getItem('sessionToken')}` }
+          : {}),
+      },
+      body: JSON.stringify({
+        status: 'optimizing',
+      }),
+    });
+  }, [activeCycle, originalCreateAllJobs, processedDataInfo, setBatchId]);
 
   return (
       <StepContent
@@ -157,8 +184,10 @@ const ForecastPage = () => {
         batchId={batchId}
         models={models}
         updateModel={updateModel}
+        onRunOptimization={handleRunOptimization}
+        activeCycle={activeCycle}
       />
   );
 };
 
-export default ForecastPage; 
+export default ForecastPage;

@@ -163,15 +163,6 @@ router.get('/me', authenticateToken, async (req, res) => {
     // Get user's roles if they have a company
     let roles = [];
     if (companyId) {
-      const { Pool } = await import('pg');
-      const pgPool = new Pool({
-        user: process.env.DB_USER,
-        host: process.env.DB_HOST,
-        database: process.env.DB_NAME,
-        password: process.env.DB_PASSWORD,
-        port: process.env.DB_PORT
-      });
-
       const rolesResult = await pgPool.query(
         'SELECT role_type, division_id, cluster_id FROM user_roles WHERE user_id = $1 AND company_id = $2 AND is_active = true',
         [userId, companyId]
@@ -268,15 +259,6 @@ router.put('/company', authenticateToken, async (req, res) => {
     }
 
     // Update company
-    const { Pool } = await import('pg');
-    const pgPool = new Pool({
-      user: process.env.DB_USER,
-      host: process.env.DB_HOST,
-      database: process.env.DB_NAME,
-      password: process.env.DB_PASSWORD,
-      port: process.env.DB_PORT
-    });
-
     const result = await pgPool.query(
       `UPDATE companies SET 
         name = $1, description = $2, country = $3, website = $4, phone = $5,
@@ -368,7 +350,7 @@ router.get('/setup/status', authenticateToken, async (req, res) => {
       [userId, companyId]
     );
 
-    const isCompanyAdmin = userRolesResult.rows.some(role => 
+    const isCompanyAdmin = req.user.is_super_admin || userRolesResult.rows.some(role =>
       role.role_type === 'company_admin' || role.role_type === 'division_admin'
     );
 
@@ -415,6 +397,7 @@ router.get('/setup/status', authenticateToken, async (req, res) => {
       divisionCount,
       clusterCount,
       datasetCount,
+      unrestrictedAdmin: Boolean(req.user.is_super_admin),
       message: setupCompleted ? 'Setup complete' : 'Please complete organization setup'
     });
   } catch (error) {

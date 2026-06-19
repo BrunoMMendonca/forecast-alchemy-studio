@@ -5,6 +5,7 @@ import { TrendingUp, Loader2, CheckCircle, AlertCircle, RefreshCw, Play, Pause, 
 import { ProductSelector } from './ProductSelector';
 import { ModelParameterPanel } from './ModelParameterPanel';
 import { useBestResultsMapping } from '@/hooks/useBestResultsMapping';
+import { fetchModelRequirements } from '@/utils/modelConfig';
 import { BusinessContext } from '@/types/businessContext';
 import { useOptimizationStatusContext } from '@/contexts/OptimizationStatusContext';
 import { useToast } from '@/hooks/use-toast';
@@ -157,8 +158,7 @@ export const ForecastEngine: React.FC<ForecastEngineProps> = ({
   const [requirements, setRequirements] = useState<Record<string, any>>({});
 
   useEffect(() => {
-    fetch('/api/models/data-requirements')
-      .then(res => res.json())
+    fetchModelRequirements()
       .then(setRequirements)
       .catch(() => setRequirements({}));
   }, []);

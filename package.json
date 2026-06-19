@@ -10,8 +10,21 @@
     "preview": "vite preview",
     "start:api": "node --import=dotenv/config server.js api",
     "start:worker": "node --import=dotenv/config src/backend/worker.js",
+    "test:models": "node --import=dotenv/config scripts/test-model-foundation.js",
+    "audit:optimization": "node scripts/check-optimization-ledger.js",
+    "test:optimization": "node scripts/test-optimization.js",
+    "test:optimization-integration": "node --import=dotenv/config scripts/test-optimization-integration.js",
+    "test:optimization-security": "node --import=dotenv/config scripts/test-optimization-security.js",
+    "test:model-selections": "node --import=dotenv/config scripts/test-model-selections.js",
+    "test:optimization-migration": "node --import=dotenv/config scripts/test-optimization-migration.js",
+    "test:optimization-release": "node scripts/run-optimization-release.js",
     "init:db": "node --import=dotenv/config src/backend/init-postgres.js",
-    "db:inspect": "node --import=dotenv/config scripts/db-inspect.js"
+    "db:inspect": "node --import=dotenv/config scripts/db-inspect.js",
+    "test:organization-workflow": "node --import=dotenv/config scripts/test-organization-workflow.js",
+    "test:product-lifecycle": "node scripts/test-product-lifecycle.js",
+    "test:product-lifecycle-integration": "node --import=dotenv/config scripts/test-product-lifecycle-integration.js",
+    "test:multi-division-import": "node --import=dotenv/config scripts/test-multi-division-import.js",
+    "test:production-ledger": "node scripts/check-production-ledger.js"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

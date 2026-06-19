@@ -1,26 +1,18 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DataVisualization } from '@/components/DataVisualization';
 import { OutlierDetection } from '@/components/OutlierDetection';
-import { ForecastModels } from '@/components/ForecastModels';
-import { ForecastResults } from '@/components/ForecastResults';
 import { ForecastFinalization } from '@/components/ForecastFinalization';
-import { BarChart3, TrendingUp, Upload, Zap, Eye, Database } from 'lucide-react';
+import { AlertTriangle, BarChart3, CalendarDays, Eye, Play, Settings2, Wand2 } from 'lucide-react';
 import { Icon } from 'lucide-react';
 import { broom } from '@lucide/lab';
 import type { NormalizedSalesData, ForecastResult, ModelConfig } from '@/types/forecast';
 import { CsvUploadResult } from '@/components/CsvImportWizard';
-import { CsvImportWizard } from '@/components/CsvImportWizard';
-import { useOutletContext } from 'react-router-dom';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { useExistingDataDetection } from '@/hooks/useExistingDataDetection';
-import { ForecastEngine } from '@/components/ForecastEngine';
-import { ForecastWizard } from '@/components/ForecastWizard';
-import { useSKUStore } from '@/store/skuStore';
-import { useBestResultsMapping } from '@/hooks/useBestResultsMapping';
-import { applyCleaningMetadata } from '../utils/csvUtils';
+import { ReviewTuneStep } from '@/components/forecast-wizard/ReviewTuneStep';
+import { DatasetLibrary } from '@/components/DatasetLibrary';
+import type { ForecastCycle } from '@/types/forecastCycle';
 
 interface StepContentProps {
   currentStep: number;
@@ -45,70 +37,43 @@ interface StepContentProps {
   models: ModelConfig[];
   updateModel: (modelId: string, updates: Partial<ModelConfig>) => void;
   setForecastResults: (results: ForecastResult[]) => void;
-}
-
-interface OutletContextType {
-  processedDataInfo: CsvUploadResult | null;
-  forecastResults: ForecastResult[];
-  selectedSKUForResults: string | null;
+  onRunOptimization: () => Promise<void>;
+  activeCycle: ForecastCycle | null;
 }
 
 export const StepContent: React.FC<StepContentProps> = ({
   currentStep,
   processedDataInfo,
   forecastResults,
-  selectedSKUForResults,
   queueSize,
   forecastPeriods,
   aiForecastModelOptimizationEnabled,
-  isAutoLoading,
   isOptimizing,
-  onDataUpload,
   onConfirm,
   onDataCleaning,
   onImportDataCleaning,
-  onForecastGeneration,
   onStepChange,
   onAIFailure,
-  lastImportFileName,
-  lastImportTime,
-  batchId,
   models,
   updateModel,
-  setForecastResults
+  onRunOptimization,
+  activeCycle,
 }) => {
   // Debug logging for models
   useEffect(() => {
     // console.log('[StepContent] Models received:', models);
   }, [models]);
   
-  const [localFileName, setLocalFileName] = useState<string | null>(null);
   const [salesData, setSalesData] = useState<NormalizedSalesData[]>([]);
   const [cleanedData, setCleanedData] = useState<NormalizedSalesData[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(false);
-  const [showNamePrompt, setShowNamePrompt] = useState(false);
-  const [pendingUploadResult, setPendingUploadResult] = useState<CsvUploadResult | null>(null);
-  const [nameInput, setNameInput] = useState('');
-  const [savingName, setSavingName] = useState(false);
-  const [bestResults, setBestResults] = useState<any[]>([]);
-
-  // Get the setLastLoadedDataset function from the hook
-  const { setLastLoadedDataset } = useExistingDataDetection();
-
-  // Use the best results mapping hook (mimic ForecastEngine)
-  const { bestResults: mappedBestResults } = useBestResultsMapping(
-    models,
-    selectedSKUForResults || '',
-    updateModel,
-    processedDataInfo?.datasetId,
-    [],
-    selectedSKUForResults || '',
-    processedDataInfo?.datasetId ? `dataset_${processedDataInfo.datasetId}` : ''
+  const [configurationMode, setConfigurationMode] = useState<'recommended' | 'advanced'>('recommended');
+  const [validationPeriods, setValidationPeriods] = useState(6);
+  const [accuracyMetric, setAccuracyMetric] = useState('mape');
+  const [seasonalPeriod, setSeasonalPeriod] = useState(12);
+  const activeZone = activeCycle?.zones?.find(
+    zone => zone.salesZoneId === processedDataInfo?.salesZoneId
   );
-
-  useEffect(() => {
-    setBestResults(mappedBestResults);
-  }, [mappedBestResults]);
 
   // Reset cleanedData and salesData only when switching to a new dataset
   const prevDatasetIdRef = useRef<number | null>(null);
@@ -134,11 +99,19 @@ export const StepContent: React.FC<StepContentProps> = ({
       if (currentStep === 1 && processedDataInfo?.datasetId) {
         setIsLoadingData(true);
         try {
-          let data;
+          const sessionToken = localStorage.getItem('sessionToken');
+          const headers: Record<string, string> = {};
+          if (sessionToken) {
+            headers.Authorization = `Bearer ${sessionToken}`;
+          }
+
           // Load data from database using datasetId
-          const response = await fetch(`/api/load-processed-data?datasetId=${processedDataInfo.datasetId}`);
+          const response = await fetch(
+            `/api/load-processed-data?datasetId=${processedDataInfo.datasetId}`,
+            { headers }
+          );
           if (response.ok) {
-            data = await response.json();
+            const data = await response.json();
             console.log('Loaded data from database:', {
               datasetId: processedDataInfo.datasetId,
               dataLength: data.data?.length,
@@ -146,15 +119,19 @@ export const StepContent: React.FC<StepContentProps> = ({
               columns: data.columns,
               columnRoles: data.columnRoles
             });
+            setSalesData(data.data || []);
+            setCleanedData([]);
           } else {
-            console.error('Failed to load processed data from database with datasetId:', processedDataInfo.datasetId);
-            setIsLoadingData(false);
-            return;
+            const error = await response.json().catch(() => ({}));
+            console.error(
+              'Failed to load processed data from database:',
+              error.error || response.statusText
+            );
+            setSalesData([]);
           }
-          setSalesData(data.data || []);
-          setCleanedData([]);
         } catch (err) {
           console.error('Error loading sales data:', err);
+          setSalesData([]);
         } finally {
           setIsLoadingData(false);
         }
@@ -163,159 +140,45 @@ export const StepContent: React.FC<StepContentProps> = ({
     loadSalesData();
   }, [currentStep, processedDataInfo?.datasetId]);
 
-  // Transform wide-format data (from backend) to long-format data (for outlier detection)
-  const transformWideToLongFormat = (wideData: any[], columns: string[], columnRoles: string[]): NormalizedSalesData[] => {
-    if (!wideData || wideData.length === 0 || !columns || columns.length === 0 || !columnRoles || columnRoles.length === 0) {
-      return [];
-    }
-
-    const longData: NormalizedSalesData[] = [];
-
-    // Find indices for Material Code, Description
-    const materialIdx = columnRoles.findIndex(role => role === 'Material Code');
-    const descIdx = columnRoles.findIndex(role => role === 'Description');
-    const dateIndices = columnRoles
-      .map((role, idx) => (role === 'Date' ? idx : -1))
-      .filter(idx => idx !== -1);
-
-    wideData.forEach(row => {
-      dateIndices.forEach(dateIdx => {
-        const entry: any = {};
-        if (materialIdx !== -1) entry['Material Code'] = row[columns[materialIdx]];
-        if (descIdx !== -1) entry['Description'] = row[columns[descIdx]];
-        entry['Date'] = columns[dateIdx];
-        const salesValue = row[columns[dateIdx]];
-        entry['Sales'] = Number(salesValue) || 0;
-        if (entry['Material Code'] && entry['Date'] !== undefined) {
-          longData.push(entry);
-        }
-      });
-    });
-
-    return longData;
-  };
-
   const handleDataCleaning = (data: NormalizedSalesData[], changedSKUs?: string[], datasetId?: number) => {
     setCleanedData(data);
     onDataCleaning(data, changedSKUs, datasetId);
   };
 
-  // Intercept onConfirm to show name prompt
-  const handleConfirmWithNamePrompt = async (result: CsvUploadResult) => {
-    console.log('🔄 handleConfirmWithNamePrompt called');
-    // For now, just call onConfirm directly to test the reset functionality
-    await onConfirm(result);
-    console.log('🔄 onConfirm completed - CSV import wizard should be reset');
-    
-    // TODO: Re-enable name prompt after confirming reset works
-    // setTimeout(() => {
-    //   console.log('🔄 Showing name prompt dialog');
-    //   // Suggest a name: "Sales Data (YYYY-MM-DD, startDate to endDate)"
-    //   const today = new Date();
-    //   const uploadDate = today.toISOString().slice(0, 10);
-    //   const dateRange = result.summary?.dateRange || ['N/A', 'N/A'];
-    //   const suggestedName = `Dataset ${uploadDate} - From ${dateRange[0]} to ${dateRange[1]} (${result.summary?.skuCount || 0} products)`;
-    //   setNameInput(suggestedName);
-    //   setPendingUploadResult(result);
-    //   setShowNamePrompt(true);
-    // }, 100);
-  };
-
-  // Save the name and proceed
-  const handleSaveNameAndProceed = async () => {
-    if (!pendingUploadResult) return;
-    setSavingName(true);
-    try {
-      await fetch(`/api/datasets/${pendingUploadResult.datasetId}/rename`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: nameInput })
-      });
-      setShowNamePrompt(false);
-      setSavingName(false);
-      setPendingUploadResult(null);
-    } catch (err) {
-      setSavingName(false);
-      alert('Failed to save dataset name');
-    }
-  };
-
-  // Wrap the original onStepChange to also reset showCsvImport when going to step 0
   const handleStepChange = (step: number) => {
-    if (step === 0) {
-      setShowNamePrompt(false);
-    }
     onStepChange(step);
   };
 
-  const selectedSKU = useSKUStore(state => state.selectedSKU);
-  const setSelectedSKU = useSKUStore(state => state.setSelectedSKU);
-
   const renderStepContent = () => {
+    if (currentStep > 0 && processedDataInfo && !activeCycle) {
+      return (
+        <Card className="border-blue-200">
+          <CardContent className="py-12 text-center">
+            <CalendarDays className="mx-auto mb-4 h-10 w-10 text-blue-300" />
+            <h3 className="font-medium text-slate-900">Choose or create a forecast cycle</h3>
+            <p className="mt-1 text-sm text-slate-500">
+              The dataset is reusable. Each cleaning, optimization, review, and finalization run belongs to a weekly or monthly cycle.
+            </p>
+          </CardContent>
+        </Card>
+      );
+    }
+
     switch (currentStep) {
       case 0:
-        const handleFileNameChange = (fileName: string) => {
-          setLocalFileName(fileName);
-        };
-
-        // Show loading state while auto-loading
-        if (isAutoLoading) {
-          return (
-            <Card className="bg-white/80 backdrop-blur-sm shadow-xl border-0">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Database className="h-5 w-5 text-blue-600" />
-                  Choose your data
-                </CardTitle>
-                <CardDescription>
-                  Loading your last dataset...
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="text-center py-8">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
-                  <p className="text-gray-600">Auto-loading your last dataset...</p>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        }
-
         return (
-          <Card className="bg-white/80 backdrop-blur-sm shadow-xl border-0">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Database className="h-5 w-5 text-blue-600" />
-                Choose your data
-              </CardTitle>
-              <CardDescription>
-                Continue with existing data or upload new data to begin forecasting.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <CsvImportWizard 
-                onDataReady={() => {}} 
-                onConfirm={handleConfirmWithNamePrompt}
-                onFileNameChange={handleFileNameChange} 
-                lastImportFileName={lastImportFileName} 
-                lastImportTime={lastImportTime}
-                onAIFailure={onAIFailure}
-                onLoadExistingData={async (result) => {
-                  await onConfirm(result, true);
-                  handleStepChange(1);
-                }}
-                currentLoadedFile={processedDataInfo?.datasetId?.toString()}
-                setLastLoadedDataset={setLastLoadedDataset}
-              />
-              {processedDataInfo && (
-                <div className="mt-6 flex justify-end">
-                  <Button onClick={() => handleStepChange(1)}>
-                    Proceed to Data Cleaning
-                  </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <DatasetLibrary
+            activeDatasetId={processedDataInfo?.datasetId}
+            onOpenDataset={async result => {
+              await onConfirm(result, true);
+              handleStepChange(1);
+            }}
+            onImportConfirmed={async result => {
+              await onConfirm(result, false);
+              handleStepChange(1);
+            }}
+            onAIFailure={onAIFailure}
+          />
         );
       case 1:
         return (
@@ -351,8 +214,24 @@ export const StepContent: React.FC<StepContentProps> = ({
               )}
               {processedDataInfo && salesData.length > 0 && (
                 <div className="mt-6 flex justify-end">
-                  <Button onClick={() => handleStepChange(2)}>
-                    Proceed to Explore
+                  <Button
+                    onClick={async () => {
+                      if (activeCycle?.id && processedDataInfo?.salesZoneId) {
+                        await fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/approve-cleaning`, {
+                          method: 'POST',
+                          headers: {
+                            'Content-Type': 'application/json',
+                            ...(localStorage.getItem('sessionToken')
+                              ? { Authorization: `Bearer ${localStorage.getItem('sessionToken')}` }
+                              : {}),
+                          },
+                          body: JSON.stringify({ cleaningSnapshot: { approvedAt: new Date().toISOString() } }),
+                        });
+                      }
+                      handleStepChange(2);
+                    }}
+                  >
+                    Approve cleaned data
                   </Button>
                 </div>
               )}
@@ -379,7 +258,7 @@ export const StepContent: React.FC<StepContentProps> = ({
               {processedDataInfo && (
                 <div className="mt-6 flex justify-end">
                   <Button onClick={() => handleStepChange(3)}>
-                    Proceed to Forecasting
+                    Configure forecast
                   </Button>
                 </div>
               )}
@@ -388,23 +267,121 @@ export const StepContent: React.FC<StepContentProps> = ({
         );
       case 3:
         return (
-          <div className="space-y-6">
-            <ForecastWizard
-                data={cleanedData.length > 0 ? cleanedData : salesData}
-                forecastPeriods={forecastPeriods}
-                onForecastGeneration={onForecastGeneration}
-                aiForecastModelOptimizationEnabled={aiForecastModelOptimizationEnabled}
-                isOptimizing={isOptimizing}
-                batchId={batchId}
-                models={models}
-                updateModel={updateModel}
-                processedDataInfo={processedDataInfo}
-                datasetId={processedDataInfo?.datasetId}
-                setForecastResults={setForecastResults}
-              />
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Settings2 className="h-5 w-5 text-blue-600" />
+                Configure forecast
+              </CardTitle>
+              <CardDescription>Set the forecast design before optimization begins.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="flex gap-2">
+                <Button variant={configurationMode === 'recommended' ? 'default' : 'outline'} onClick={() => setConfigurationMode('recommended')}>
+                  Recommended
+                </Button>
+                <Button variant={configurationMode === 'advanced' ? 'default' : 'outline'} onClick={() => setConfigurationMode('advanced')}>
+                  Advanced
+                </Button>
+              </div>
+              <div className="grid gap-4 md:grid-cols-3">
+                <label className="space-y-2 text-sm font-medium">
+                  Validation periods
+                  <Input type="number" min={1} value={validationPeriods} onChange={event => setValidationPeriods(Number(event.target.value) || 1)} />
+                </label>
+                <label className="space-y-2 text-sm font-medium">
+                  Accuracy metric
+                  <select className="h-10 w-full rounded-md border bg-white px-3" value={accuracyMetric} onChange={event => setAccuracyMetric(event.target.value)}>
+                    <option value="mape">MAPE</option>
+                    <option value="mae">MAE</option>
+                    <option value="rmse">RMSE</option>
+                  </select>
+                </label>
+                <label className="space-y-2 text-sm font-medium">
+                  Seasonal period
+                  <Input type="number" min={1} disabled={configurationMode === 'recommended'} value={seasonalPeriod} onChange={event => setSeasonalPeriod(Number(event.target.value) || 1)} />
+                </label>
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  onClick={async () => {
+                    if (activeCycle?.id && processedDataInfo?.salesZoneId) {
+                      await fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
+                        method: 'PATCH',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          ...(localStorage.getItem('sessionToken')
+                            ? { Authorization: `Bearer ${localStorage.getItem('sessionToken')}` }
+                            : {}),
+                        },
+                        body: JSON.stringify({
+                          status: 'stale',
+                          configuration: { mode: configurationMode, validationPeriods, accuracyMetric, seasonalPeriod, forecastPeriods },
+                        }),
+                      });
+                    }
+                    handleStepChange(4);
+                  }}
+                >
+                  Continue to optimization
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
         );
       case 4:
+        return (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Wand2 className="h-5 w-5 text-blue-600" />
+                Optimize models
+              </CardTitle>
+              <CardDescription>Optimization starts only when you issue the command below.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="rounded-lg border p-4"><div className="text-2xl font-semibold">{processedDataInfo?.summary.skuCount || 0}</div><div className="text-sm text-slate-500">SKUs</div></div>
+                <div className="rounded-lg border p-4"><div className="text-2xl font-semibold">{models.filter(model => model.enabled).length}</div><div className="text-sm text-slate-500">Candidate models</div></div>
+                <div className="rounded-lg border p-4"><div className="text-2xl font-semibold">{(processedDataInfo?.summary.skuCount || 0) * models.filter(model => model.enabled).length}</div><div className="text-sm text-slate-500">Estimated jobs</div></div>
+              </div>
+              {activeZone?.status !== 'review' && activeZone?.status !== 'finalized' && (
+                <div className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  Data or settings changed. Existing results are stale until you run optimization.
+                </div>
+              )}
+              <div className="flex gap-3">
+                <Button disabled={isOptimizing} onClick={onRunOptimization}>
+                  <Play className="mr-2 h-4 w-4" />
+                  {isOptimizing ? 'Optimization running' : 'Run optimization'}
+                </Button>
+                {!isOptimizing && (activeZone?.status === 'review' || activeZone?.status === 'finalized') && (
+                  <Button variant="outline" onClick={() => handleStepChange(5)}>Review available results</Button>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+        );
+      case 5:
+        return (
+          <div className="space-y-6">
+            <ReviewTuneStep
+              data={cleanedData.length > 0 ? cleanedData : salesData}
+              models={models}
+              updateModel={updateModel}
+              aiForecastModelOptimizationEnabled={aiForecastModelOptimizationEnabled}
+              isOptimizing={isOptimizing}
+              processedDataInfo={processedDataInfo}
+              datasetId={processedDataInfo?.datasetId}
+              cycleZoneId={activeZone?.cycleZoneId}
+            />
+            <div className="flex justify-end">
+              <Button onClick={() => handleStepChange(6)}>Approve forecast</Button>
+            </div>
+          </div>
+        );
+      case 6:
         return (
           <Card className="bg-white/80 backdrop-blur-sm shadow-xl border-0">
             <CardHeader>
@@ -421,6 +398,24 @@ export const StepContent: React.FC<StepContentProps> = ({
                 historicalData={salesData}
                 cleanedData={cleanedData}
                 forecastResults={forecastResults}
+                onFinalize={async payload => {
+                  if (!processedDataInfo?.datasetId || !processedDataInfo.salesZoneId || !activeCycle?.id) return;
+                  const token = localStorage.getItem('sessionToken');
+                  const response = await fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/finalize`, {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    },
+                    body: JSON.stringify({
+                      forecasts: payload.forecasts,
+                      selectedModels: payload.selectedModels,
+                      manualOverrides: payload.manualOverrides,
+                      originalModelOutputs: forecastResults,
+                    }),
+                  });
+                  if (!response.ok) throw new Error('Failed to finalize forecast');
+                }}
               />
             </CardContent>
           </Card>
@@ -432,33 +427,6 @@ export const StepContent: React.FC<StepContentProps> = ({
 
   return (
     <div className="w-full">
-      {showNamePrompt && (
-        <Dialog open={showNamePrompt} onOpenChange={setShowNamePrompt}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Name Your Dataset</DialogTitle>
-            </DialogHeader>
-            <div className="py-2">
-              <Input
-                value={nameInput}
-                onChange={e => setNameInput(e.target.value)}
-                placeholder="Enter a friendly name for this dataset"
-                autoFocus
-                onKeyDown={e => {
-                  if (e.key === 'Enter' && nameInput.trim() && !savingName) {
-                    handleSaveNameAndProceed();
-                  }
-                }}
-              />
-            </div>
-            <DialogFooter>
-              <Button onClick={handleSaveNameAndProceed} disabled={savingName || !nameInput.trim()}>
-                {savingName ? 'Saving...' : 'Save & Continue'}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
       {renderStepContent()}
     </div>
   );

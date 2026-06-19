@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ChevronDown, ChevronRight, Settings } from 'lucide-react';
@@ -19,6 +19,7 @@ interface ParameterControlContainerProps {
   aiForecastModelOptimizationEnabled?: boolean;
   filePath: string;
   uuid: string;
+  cycleZoneId?: number;
 }
 
 export const ParameterControlContainer: React.FC<ParameterControlContainerProps> = ({
@@ -32,11 +33,96 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
   aiForecastModelOptimizationEnabled = true,
   filePath,
   uuid,
+  cycleZoneId,
 }) => {
   console.log('[ParameterControlContainer] filePath:', filePath, 'uuid:', uuid, 'modelId:', model.id);
   const modelUI = useModelUIStore(state => state.getModelUIState(filePath, uuid, selectedSKU, model.id));
   const setSelectedMethod = useModelUIStore(state => state.setSelectedMethod);
   const setParameters = useModelUIStore(state => state.setParameters);
+  const manualReasonRef = useRef<string | null>(null);
+
+  const persistSelection = useCallback(async (
+    method: ModelMethod,
+    parameters: Record<string, unknown>,
+    reason: string | null = manualReasonRef.current
+  ) => {
+    if (!cycleZoneId || !selectedSKU || method === 'ai') return;
+    const token = localStorage.getItem('sessionToken');
+    if (!token) return;
+    const response = await fetch(
+      `/api/forecast/selections/${cycleZoneId}/${encodeURIComponent(selectedSKU)}`,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          selectedModelId: model.id,
+          selectedMethod: method,
+          selectedParameters: parameters,
+          parameterSets: { [method]: parameters },
+          selectionSource: method === 'grid' ? 'automatic' : 'user',
+          overrideReason: method === 'manual' ? reason : null
+        })
+      }
+    );
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || 'Failed to save model selection.');
+    }
+  }, [cycleZoneId, model.id, selectedSKU]);
+
+  useEffect(() => {
+    if (!cycleZoneId || !selectedSKU) return;
+    const token = localStorage.getItem('sessionToken');
+    if (!token) return;
+    let cancelled = false;
+    fetch(
+      `/api/forecast/selections?cycleZoneId=${cycleZoneId}&sku=${encodeURIComponent(selectedSKU)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    )
+      .then(response => response.ok ? response.json() : Promise.reject(new Error('Failed to load selection')))
+      .then(body => {
+        if (cancelled) return;
+        const selection = body.selections?.[0];
+        if (!selection || selection.selected_model_id !== model.id) return;
+        manualReasonRef.current = selection.override_reason || null;
+        for (const [method, parameters] of Object.entries(selection.parameter_sets || {})) {
+          if (['grid', 'manual', 'ai'].includes(method)) {
+            setParameters(
+              filePath,
+              uuid,
+              selectedSKU,
+              model.id,
+              method as ModelMethod,
+              { parameters: parameters as Record<string, unknown> }
+            );
+          }
+        }
+        if (['grid', 'manual', 'ai'].includes(selection.selected_method)) {
+          setSelectedMethod(
+            filePath,
+            uuid,
+            selectedSKU,
+            model.id,
+            selection.selected_method as ModelMethod
+          );
+        }
+      })
+      .catch(error => console.warn('[model-selection] Load failed:', error.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    cycleZoneId,
+    filePath,
+    model.id,
+    selectedSKU,
+    setParameters,
+    setSelectedMethod,
+    uuid
+  ]);
 
   // Use selectedMethod from Zustand, or default to grid/ai/manual based on available parameters
   const localSelectedMethod =
@@ -50,9 +136,22 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
   };
 
   // Handle badge clicks
-  const handlePreferenceChange = (newMethod: ModelMethod) => {
+  const handlePreferenceChange = async (newMethod: ModelMethod) => {
     console.log('[handlePreferenceChange] Attempting to set method:', newMethod, 'for', { filePath, uuid, selectedSKU, modelId: model.id });
     if (localSelectedMethod === newMethod) return;
+    let reason = manualReasonRef.current;
+    if (newMethod === 'manual' && !reason) {
+      reason = window.prompt('Why are you overriding the optimized model parameters?')?.trim() || null;
+      if (!reason) return;
+      manualReasonRef.current = reason;
+    }
+    const parameters = modelUI?.[newMethod]?.parameters || {};
+    try {
+      await persistSelection(newMethod, parameters, reason);
+    } catch (error) {
+      console.error('[model-selection] Save failed:', error);
+      return;
+    }
     setSelectedMethod(filePath, uuid, selectedSKU, model.id, newMethod);
     setTimeout(() => {
       const updatedModelUI = useModelUIStore.getState().getModelUIState(filePath, uuid, selectedSKU, model.id);
@@ -75,8 +174,13 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
   // Handler for copying best to manual
   const handleCopyBestToManual = () => {
     if (!bestParams) return;
+    const reason = window.prompt('Why are you creating a manual override from these parameters?')?.trim();
+    if (!reason) return;
+    manualReasonRef.current = reason;
     setParameters(filePath, uuid, selectedSKU, model.id, 'manual', { parameters: { ...bestParams } });
     setSelectedMethod(filePath, uuid, selectedSKU, model.id, 'manual');
+    persistSelection('manual', bestParams, reason)
+      .catch(error => console.error('[model-selection] Save failed:', error));
     if (onMethodSelection) {
       onMethodSelection('manual');
     } else {
@@ -129,7 +233,20 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
             getParameterValue={getParameterValue}
             onParameterChange={(parameter, values) => {
               const v = Array.isArray(values) ? values[0] : values;
-              setParameters(filePath, uuid, selectedSKU, model.id, localSelectedMethod, { parameters: { ...(modelUI?.[localSelectedMethod]?.parameters || {}), [parameter]: v } });
+              const nextParameters = {
+                ...(modelUI?.[localSelectedMethod]?.parameters || {}),
+                [parameter]: v
+              };
+              setParameters(filePath, uuid, selectedSKU, model.id, localSelectedMethod, { parameters: nextParameters });
+              if (localSelectedMethod === 'manual' && !manualReasonRef.current) {
+                manualReasonRef.current = window.prompt(
+                  'Why are you overriding the optimized model parameters?'
+                )?.trim() || null;
+              }
+              if (localSelectedMethod !== 'manual' || manualReasonRef.current) {
+                persistSelection(localSelectedMethod, nextParameters)
+                  .catch(error => console.error('[model-selection] Save failed:', error));
+              }
               if (typeof v === 'number') {
                 onParameterUpdate(parameter, v);
               }

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { RefreshCw } from 'lucide-react';
 import { parseDateWithFormat } from '@/utils/dateUtils';
 import { useSetupWizardStore } from '@/store/setupWizardStoreRefactored';
+import { getDivisionUploadStyle } from '@/config/datasetUploadStyle';
 
 // Helper function to get icon for column role
 const getRoleIcon = (role: string, context: string, orgStructure?: any) => {
@@ -14,16 +15,11 @@ const getRoleIcon = (role: string, context: string, orgStructure?: any) => {
     case 'Date':
       return '📅';
     case 'Division':
-      // Only show special icon if Division is enabled AND available in current context
-      if (context === 'setup' && orgStructure?.hasMultipleDivisions) {
-        // Check if Division role is actually available (same logic as getAvailableColumnRoles)
-        const { importLevel, divisionCsvType } = orgStructure;
-        const isDivisionAvailable = importLevel === 'company' || 
-                                  (importLevel === 'division' && divisionCsvType === 'withDivisionColumn');
-        
-        if (isDivisionAvailable) {
-          return '🏢';
-        }
+      if (
+        orgStructure?.hasMultipleDivisions
+        && getDivisionUploadStyle(orgStructure) === 'combined'
+      ) {
+        return '🏢';
       }
       return 'Σ'; // Show aggregatable field icon when disabled or unavailable
     case 'Cluster':
@@ -33,8 +29,7 @@ const getRoleIcon = (role: string, context: string, orgStructure?: any) => {
       }
       return 'Σ'; // Show aggregatable field icon when disabled
     case 'Lifecycle Phase':
-      // Only show special icon if Lifecycle tracking is enabled in organizational structure
-      if (context === 'setup' && orgStructure?.enableLifecycleTracking) {
+      if (orgStructure?.enableLifecycleTracking) {
         return '❤️'; // Red heart - represents the life/vitality of the product through its lifecycle
       }
       return 'Σ'; // Show aggregatable field icon when disabled
@@ -72,6 +67,7 @@ interface MapStepProps {
   dateFormat: string;
   context?: 'forecast' | 'setup';
   onProceedToNextStep?: () => Promise<void>;
+  compact?: boolean;
 }
 
 export const MapStep: React.FC<MapStepProps> = ({
@@ -99,10 +95,22 @@ export const MapStep: React.FC<MapStepProps> = ({
   dateFormat,
   context = 'forecast',
   onProceedToNextStep,
+  compact = false,
 }) => {
   // Get setup wizard store for organizational structure
   const setupWizardStore = useSetupWizardStore();
-  const orgStructure = context === 'setup' ? setupWizardStore.orgStructure : null;
+  const orgStructure = setupWizardStore.orgStructure;
+  const configuredAggregatableFields = Array.isArray(
+    setupWizardStore.orgStructure.aggregatableFields
+  )
+    ? setupWizardStore.orgStructure.aggregatableFields.filter(
+        field => String(field?.name || '').trim()
+      )
+    : [];
+  const visibleColumnIndexes = compact && mappingHeader.length > 8
+    ? [...mappingHeader.slice(0, 4).map((_, index) => index), ...mappingHeader.slice(-4).map((_, index) => mappingHeader.length - 4 + index)]
+    : mappingHeader.map((_, index) => index);
+  const hiddenColumnCount = mappingHeader.length - visibleColumnIndexes.length;
 
   // Helper function to check if a column contains valid dates
   const isDateColumn = (colIdx: number): boolean => {
@@ -143,8 +151,29 @@ export const MapStep: React.FC<MapStepProps> = ({
           </div>
         </div>
       )}
-      <div className="mb-4">
-        <h4 className="font-medium mb-2">Custom Aggregatable Fields</h4>
+      <div className="mb-4 space-y-3">
+        <div>
+          <h4 className="font-medium mb-2">Configured Aggregatable Fields</h4>
+          <div className="flex flex-wrap gap-2">
+            {configuredAggregatableFields.length > 0 ? (
+              configuredAggregatableFields.map(field => (
+                <span
+                  key={field.id || field.name}
+                  className="rounded bg-emerald-100 px-2 py-1 text-xs text-emerald-800"
+                  title={`Expected CSV column: ${field.datasetColumn || field.name}`}
+                >
+                  Σ {field.name}
+                </span>
+              ))
+            ) : (
+              <span className="text-xs text-slate-500">
+                No defaults configured. You can add an import-specific field below.
+              </span>
+            )}
+          </div>
+        </div>
+        <div>
+        <h4 className="font-medium mb-2">Import-specific Aggregatable Fields</h4>
         <div className="flex flex-wrap gap-2 items-center">
           {customAggTypes.map((type) => (
             <span key={type} className="flex items-center bg-blue-100 text-blue-800 rounded px-2 py-1 text-xs">
@@ -184,6 +213,7 @@ export const MapStep: React.FC<MapStepProps> = ({
             }}
           />
         </div>
+        </div>
       </div>
       <div className="mb-2 text-sm text-slate-600 text-center">
         📊 Showing sample of {Math.min(mappingRows.length, mappingRowLimit)} rows from your dataset
@@ -193,13 +223,20 @@ export const MapStep: React.FC<MapStepProps> = ({
           </span>
         )}
       </div>
-      <div className="overflow-x-auto border rounded">
-        <table className="min-w-full text-xs">
+      {hiddenColumnCount > 0 && (
+        <div className="mb-2 text-center text-xs text-slate-500">
+          Compact mapping view: {hiddenColumnCount} middle period columns are hidden and retain their detected Date role.
+        </div>
+      )}
+      <div className="overflow-hidden border rounded">
+        <table className="w-full table-fixed text-xs">
           <thead>
             <tr>
-              {(Array.isArray(mappingHeader) ? mappingHeader : []).map((h, i) => (
+              {visibleColumnIndexes.map(i => {
+                const h = mappingHeader[i];
+                return (
                 <th key={i} className="px-2 py-1 bg-slate-100 border-b">
-                  <div>{h}</div>
+                  <div className="truncate" title={h}>{h}</div>
                   <select
                     value={mappingRoles[i] || 'Ignore'}
                     onChange={e => {
@@ -238,17 +275,19 @@ export const MapStep: React.FC<MapStepProps> = ({
                     )}
                   </select>
                 </th>
-              ))}
+              )})}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 bg-white">
             {mappingRows.slice(0, mappingRowLimit).map((row, rowIdx) => (
               <tr key={rowIdx}>
-                {mappingHeader.map((header, colIdx) => (
-                  <td key={colIdx} className="px-4 py-2 whitespace-nowrap text-sm text-slate-700">
+                {visibleColumnIndexes.map(colIdx => {
+                  const header = mappingHeader[colIdx];
+                  return (
+                  <td key={colIdx} className="truncate px-2 py-1.5 text-xs text-slate-700">
                     {safeCellValue(row[header])}
                   </td>
-                ))}
+                )})}
               </tr>
             ))}
           </tbody>
@@ -278,4 +317,4 @@ export const MapStep: React.FC<MapStepProps> = ({
       </div>
     </div>
   );
-}; 
+};

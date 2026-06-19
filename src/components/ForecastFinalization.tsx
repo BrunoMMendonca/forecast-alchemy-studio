@@ -18,6 +18,11 @@ interface ForecastFinalizationProps {
   historicalData: NormalizedSalesData[];
   cleanedData: NormalizedSalesData[];
   forecastResults: ForecastResult[];
+  onFinalize?: (payload: {
+    forecasts: ForecastResult[];
+    selectedModels: Record<string, string>;
+    manualOverrides: Record<string, EditableForecast[]>;
+  }) => Promise<void> | void;
 }
 
 interface EditableForecast {
@@ -29,7 +34,8 @@ interface EditableForecast {
 export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
   historicalData,
   cleanedData,
-  forecastResults
+  forecastResults,
+  onFinalize,
 }) => {
   const [editMode, setEditMode] = useState(false);
   const [editableForecasts, setEditableForecasts] = useState<Record<string, EditableForecast[]>>({});
@@ -205,7 +211,7 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
     });
   };
 
-  const handleFinalizeForecast = () => {
+  const handleFinalizeForecast = async () => {
     const unfinalized = skus.filter(sku => !finalizedModels[sku]);
     if (unfinalized.length > 0) {
       toast({
@@ -216,6 +222,24 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
       return;
     }
 
+    const selectedForecasts = skus.flatMap(sku => {
+      const selected = forecastResults.find(result =>
+        result.sku === sku && result.model === finalizedModels[sku]
+      );
+      if (!selected) return [];
+      return [{
+        ...selected,
+        predictions: (editableForecasts[sku] || selected.predictions).map(prediction => ({
+          date: prediction.date,
+          value: prediction.value,
+        })),
+      }];
+    });
+    await onFinalize?.({
+      forecasts: selectedForecasts,
+      selectedModels: finalizedModels,
+      manualOverrides: editableForecasts,
+    });
     setShowExportSection(true);
     toast({
       title: "Forecast Finalized",

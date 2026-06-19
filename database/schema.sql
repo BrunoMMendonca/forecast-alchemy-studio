@@ -65,6 +65,34 @@ CREATE TABLE IF NOT EXISTS clusters (
     UNIQUE(division_id, name)
 );
 
+-- Shared company-level sales zones. Legacy clusters are migrated into these
+-- records and retained temporarily for backwards-compatible reads.
+CREATE TABLE IF NOT EXISTS sales_zones (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT,
+    country_code TEXT,
+    region TEXT,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by INTEGER,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by INTEGER,
+    UNIQUE(company_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS division_sales_zones (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    division_id INTEGER NOT NULL REFERENCES divisions(id) ON DELETE CASCADE,
+    sales_zone_id INTEGER NOT NULL REFERENCES sales_zones(id) ON DELETE CASCADE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    assigned_by INTEGER,
+    UNIQUE(division_id, sales_zone_id)
+);
+
 -- =====================================================
 -- 2. USER MANAGEMENT & PERMISSIONS
 -- =====================================================
@@ -187,15 +215,42 @@ CREATE TABLE IF NOT EXISTS sop_cycles (
     end_date DATE,
     cut_off_date DATE,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('draft', 'active', 'locked', 'completed', 'archived')),
-    is_current BOOLEAN DEFAULT FALSE, -- Only one current cycle per company
+    is_current BOOLEAN DEFAULT FALSE, -- Only one current cycle per company and division
     is_completed BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT now(),
     updated_at TIMESTAMPTZ DEFAULT now(),
     created_by INTEGER REFERENCES users(id),
     updated_by INTEGER REFERENCES users(id),
     completed_at TIMESTAMPTZ,
+    frequency TEXT CHECK (frequency IN ('weekly', 'monthly', 'quarterly', 'yearly')),
+    inherited_from_cycle_id INTEGER REFERENCES sop_cycles(id) ON DELETE SET NULL,
+    settings JSONB NOT NULL DEFAULT '{}'::jsonb,
+    final_version INTEGER NOT NULL DEFAULT 0,
+    finalized_at TIMESTAMPTZ,
+    finalized_by INTEGER REFERENCES users(id),
     UNIQUE(company_id, division_id, name)
 );
+
+ALTER TABLE sop_cycles ADD COLUMN IF NOT EXISTS frequency TEXT;
+ALTER TABLE sop_cycles ADD COLUMN IF NOT EXISTS inherited_from_cycle_id INTEGER REFERENCES sop_cycles(id) ON DELETE SET NULL;
+ALTER TABLE sop_cycles ADD COLUMN IF NOT EXISTS settings JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE sop_cycles ADD COLUMN IF NOT EXISTS final_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sop_cycles ADD COLUMN IF NOT EXISTS finalized_at TIMESTAMPTZ;
+ALTER TABLE sop_cycles ADD COLUMN IF NOT EXISTS finalized_by INTEGER REFERENCES users(id);
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conname = 'sop_cycles_division_required'
+          AND conrelid = 'sop_cycles'::regclass
+    ) THEN
+        ALTER TABLE sop_cycles
+            ADD CONSTRAINT sop_cycles_division_required
+            CHECK (division_id IS NOT NULL) NOT VALID;
+    END IF;
+END
+$$;
 
 -- S&OP Cycle Configurations (templates for automatic cycle generation)
 CREATE TABLE IF NOT EXISTS sop_cycle_configs (
@@ -220,6 +275,11 @@ CREATE TABLE IF NOT EXISTS sop_cycle_configs (
     updated_by INTEGER REFERENCES users(id),
     UNIQUE(company_id, division_id, frequency)
 );
+
+ALTER TABLE sop_cycle_configs
+    DROP CONSTRAINT IF EXISTS sop_cycle_configs_company_id_division_id_frequency_key;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sop_cycle_configs_scope_frequency
+ON sop_cycle_configs(company_id, division_id, frequency) NULLS NOT DISTINCT;
 
 ALTER TABLE sop_cycles
     DROP CONSTRAINT IF EXISTS fk_sop_cycles_config;
@@ -286,7 +346,6 @@ CREATE TABLE IF NOT EXISTS datasets (
     company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     division_id INTEGER REFERENCES divisions(id) ON DELETE CASCADE,
     cluster_id INTEGER REFERENCES clusters(id) ON DELETE CASCADE,
-    sop_cycle_id INTEGER REFERENCES sop_cycles(id),
     name TEXT NOT NULL,
     description TEXT,
     file_path TEXT NOT NULL,
@@ -301,6 +360,134 @@ CREATE TABLE IF NOT EXISTS datasets (
     updated_by INTEGER REFERENCES users(id),
     UNIQUE(cluster_id, name)
 );
+
+-- A source is the stable Division x Sales Zone identity. Existing datasets are
+-- kept as the physical immutable version table for compatibility.
+CREATE TABLE IF NOT EXISTS dataset_sources (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    division_id INTEGER NOT NULL REFERENCES divisions(id) ON DELETE CASCADE,
+    sales_zone_id INTEGER NOT NULL REFERENCES sales_zones(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    description TEXT,
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'archived', 'deleted')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by INTEGER REFERENCES users(id),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by INTEGER REFERENCES users(id),
+    UNIQUE(company_id, division_id, sales_zone_id)
+);
+
+CREATE TABLE IF NOT EXISTS dataset_import_batches (
+    id UUID PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    original_file_name TEXT,
+    file_hash TEXT,
+    import_mode TEXT NOT NULL DEFAULT 'single_zone'
+        CHECK (import_mode IN ('single_zone', 'multi_zone')),
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by INTEGER REFERENCES users(id)
+);
+
+ALTER TABLE datasets ADD COLUMN IF NOT EXISTS source_id INTEGER REFERENCES dataset_sources(id) ON DELETE RESTRICT;
+ALTER TABLE datasets ADD COLUMN IF NOT EXISTS sales_zone_id INTEGER REFERENCES sales_zones(id) ON DELETE RESTRICT;
+ALTER TABLE datasets ADD COLUMN IF NOT EXISTS version_number INTEGER;
+ALTER TABLE datasets ADD COLUMN IF NOT EXISTS import_batch_id UUID REFERENCES dataset_import_batches(id) ON DELETE SET NULL;
+ALTER TABLE datasets ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+ALTER TABLE datasets ADD COLUMN IF NOT EXISTS approved_by INTEGER REFERENCES users(id);
+
+-- Datasets are reusable business scopes; cycles are recurring planning runs.
+CREATE TABLE IF NOT EXISTS sop_cycle_datasets (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    sop_cycle_id INTEGER NOT NULL REFERENCES sop_cycles(id) ON DELETE CASCADE,
+    dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'primary' CHECK (role IN ('primary', 'supporting', 'baseline')),
+    snapshot_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    attached_at TIMESTAMPTZ DEFAULT now(),
+    attached_by INTEGER REFERENCES users(id),
+    UNIQUE(sop_cycle_id, dataset_id)
+);
+
+-- Each division cycle has independent workstreams for its assigned sales zones.
+CREATE TABLE IF NOT EXISTS forecast_cycle_zones (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    sop_cycle_id INTEGER NOT NULL REFERENCES sop_cycles(id) ON DELETE CASCADE,
+    sales_zone_id INTEGER NOT NULL REFERENCES sales_zones(id) ON DELETE CASCADE,
+    dataset_source_id INTEGER REFERENCES dataset_sources(id) ON DELETE RESTRICT,
+    dataset_version_id INTEGER REFERENCES datasets(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'ready', 'stale', 'optimizing', 'review', 'finalized', 'excluded')),
+    cleaning_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+    cleaning_revision INTEGER NOT NULL DEFAULT 0,
+    configuration JSONB NOT NULL DEFAULT '{}'::jsonb,
+    inherited_model_choices JSONB NOT NULL DEFAULT '{}'::jsonb,
+    stale_skus JSONB NOT NULL DEFAULT '[]'::jsonb,
+    exclusion_reason TEXT,
+    finalized_version INTEGER NOT NULL DEFAULT 0,
+    finalized_at TIMESTAMPTZ,
+    finalized_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(sop_cycle_id, sales_zone_id)
+);
+
+-- Migrate the former one-cycle-per-dataset relationship before removing it.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'datasets'
+          AND column_name = 'sop_cycle_id'
+    ) THEN
+        INSERT INTO sop_cycle_datasets (
+            company_id, sop_cycle_id, dataset_id, role, snapshot_metadata
+        )
+        SELECT
+            company_id,
+            sop_cycle_id,
+            id,
+            'primary',
+            jsonb_build_object('migratedFromDataset', TRUE)
+        FROM datasets
+        WHERE sop_cycle_id IS NOT NULL
+        ON CONFLICT (sop_cycle_id, dataset_id) DO NOTHING;
+
+        IF to_regclass('public.optimization_jobs') IS NOT NULL THEN
+            ALTER TABLE optimization_jobs
+                ADD COLUMN IF NOT EXISTS sop_cycle_id INTEGER
+                REFERENCES sop_cycles(id) ON DELETE CASCADE;
+
+            UPDATE optimization_jobs oj
+            SET sop_cycle_id = d.sop_cycle_id
+            FROM datasets d
+            WHERE oj.dataset_id = d.id
+              AND oj.sop_cycle_id IS NULL
+              AND d.sop_cycle_id IS NOT NULL;
+        END IF;
+
+        IF to_regclass('public.forecasts') IS NOT NULL THEN
+            ALTER TABLE forecasts
+                ADD COLUMN IF NOT EXISTS sop_cycle_id INTEGER
+                REFERENCES sop_cycles(id) ON DELETE CASCADE;
+
+            UPDATE forecasts f
+            SET sop_cycle_id = d.sop_cycle_id
+            FROM datasets d
+            WHERE f.dataset_id = d.id
+              AND f.sop_cycle_id IS NULL
+              AND d.sop_cycle_id IS NOT NULL;
+        END IF;
+
+        ALTER TABLE datasets DROP COLUMN sop_cycle_id;
+    END IF;
+END
+$$;
 
 -- Dataset Lineage (tracking dataset versions and extensions)
 CREATE TABLE IF NOT EXISTS dataset_lineage (
@@ -345,6 +532,9 @@ CREATE TABLE IF NOT EXISTS optimization_jobs (
     sku_id INTEGER REFERENCES skus(id) ON DELETE CASCADE,
     sku_code TEXT NOT NULL, -- Denormalized for performance
     dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+    sop_cycle_id INTEGER NOT NULL REFERENCES sop_cycles(id) ON DELETE CASCADE,
+    sales_zone_id INTEGER REFERENCES sales_zones(id) ON DELETE RESTRICT,
+    cycle_zone_id INTEGER REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE,
     method TEXT NOT NULL,
     payload JSONB,
     reason TEXT,
@@ -361,6 +551,24 @@ CREATE TABLE IF NOT EXISTS optimization_jobs (
     completed_at TIMESTAMPTZ
 );
 
+ALTER TABLE optimization_jobs ADD COLUMN IF NOT EXISTS sop_cycle_id INTEGER REFERENCES sop_cycles(id) ON DELETE CASCADE;
+ALTER TABLE optimization_jobs ADD COLUMN IF NOT EXISTS sales_zone_id INTEGER REFERENCES sales_zones(id) ON DELETE RESTRICT;
+ALTER TABLE optimization_jobs ADD COLUMN IF NOT EXISTS cycle_zone_id INTEGER REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'optimization_jobs_cycle_required'
+          AND conrelid = 'optimization_jobs'::regclass
+    ) THEN
+        ALTER TABLE optimization_jobs
+            ADD CONSTRAINT optimization_jobs_cycle_required
+            CHECK (sop_cycle_id IS NOT NULL) NOT VALID;
+    END IF;
+END
+$$;
+
 -- Optimization Results (optimization results and data)
 CREATE TABLE IF NOT EXISTS optimization_results (
     id SERIAL PRIMARY KEY,
@@ -372,9 +580,26 @@ CREATE TABLE IF NOT EXISTS optimization_results (
     parameters JSONB,
     scores JSONB,
     forecasts JSONB,
+    evaluation_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+    evaluation_version INTEGER NOT NULL DEFAULT 0,
+    evaluation_kind TEXT NOT NULL DEFAULT 'legacy'
+        CHECK (evaluation_kind IN ('legacy', 'canonical')),
     created_at TIMESTAMPTZ DEFAULT now(),
     updated_at TIMESTAMPTZ DEFAULT now()
 );
+
+ALTER TABLE optimization_results
+    ADD COLUMN IF NOT EXISTS evaluation_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE optimization_results
+    ADD COLUMN IF NOT EXISTS evaluation_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE optimization_results
+    ADD COLUMN IF NOT EXISTS evaluation_kind TEXT NOT NULL DEFAULT 'legacy';
+
+UPDATE optimization_results
+SET evaluation_version = 1,
+    evaluation_kind = 'canonical'
+WHERE evaluation_snapshot -> 'canonicalSeries' IS NOT NULL
+  AND COALESCE(evaluation_version, 0) < 1;
 
 -- Models (optimized forecasting models)
 CREATE TABLE IF NOT EXISTS models (
@@ -397,8 +622,10 @@ CREATE TABLE IF NOT EXISTS forecasts (
     id SERIAL PRIMARY KEY,
     company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
     cluster_id INTEGER REFERENCES clusters(id) ON DELETE CASCADE,
-    sop_cycle_id INTEGER REFERENCES sop_cycles(id),
+    sop_cycle_id INTEGER NOT NULL REFERENCES sop_cycles(id) ON DELETE CASCADE,
     dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+    sales_zone_id INTEGER REFERENCES sales_zones(id) ON DELETE RESTRICT,
+    cycle_zone_id INTEGER REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE,
     sku_id INTEGER REFERENCES skus(id) ON DELETE CASCADE,
     model_id INTEGER REFERENCES models(id),
     method TEXT,
@@ -418,6 +645,205 @@ CREATE TABLE IF NOT EXISTS forecasts (
     updated_at TIMESTAMPTZ DEFAULT now(),
     updated_by INTEGER REFERENCES users(id)
 );
+
+ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS sop_cycle_id INTEGER REFERENCES sop_cycles(id) ON DELETE CASCADE;
+ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS sales_zone_id INTEGER REFERENCES sales_zones(id) ON DELETE RESTRICT;
+ALTER TABLE forecasts ADD COLUMN IF NOT EXISTS cycle_zone_id INTEGER REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'forecasts_cycle_required'
+          AND conrelid = 'forecasts'::regclass
+    ) THEN
+        ALTER TABLE forecasts
+            ADD CONSTRAINT forecasts_cycle_required
+            CHECK (sop_cycle_id IS NOT NULL) NOT VALID;
+    END IF;
+END
+$$;
+
+-- Immutable version history for cycle finalization snapshots.
+CREATE TABLE IF NOT EXISTS forecast_cycle_finalizations (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    sop_cycle_id INTEGER NOT NULL REFERENCES sop_cycles(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL CHECK (version > 0),
+    forecasts JSONB NOT NULL,
+    selected_models JSONB NOT NULL DEFAULT '{}'::jsonb,
+    manual_overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
+    finalized_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finalized_by INTEGER NOT NULL REFERENCES users(id),
+    UNIQUE(sop_cycle_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS forecast_zone_finalizations (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    sop_cycle_id INTEGER NOT NULL REFERENCES sop_cycles(id) ON DELETE CASCADE,
+    cycle_zone_id INTEGER NOT NULL REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE,
+    sales_zone_id INTEGER NOT NULL REFERENCES sales_zones(id) ON DELETE RESTRICT,
+    dataset_version_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE RESTRICT,
+    version INTEGER NOT NULL CHECK (version > 0),
+    cleaning_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+    configuration_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+    original_model_outputs JSONB NOT NULL DEFAULT '[]'::jsonb,
+    selected_models JSONB NOT NULL DEFAULT '{}'::jsonb,
+    manual_overrides JSONB NOT NULL DEFAULT '{}'::jsonb,
+    override_reasons JSONB NOT NULL DEFAULT '{}'::jsonb,
+    final_forecasts JSONB NOT NULL,
+    export_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+    finalized_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    finalized_by INTEGER NOT NULL REFERENCES users(id),
+    UNIQUE(cycle_zone_id, version)
+);
+
+-- Mutable working selections with immutable audit history. Forecast values remain
+-- in forecasts/finalizations; this table stores only the user's model decision.
+CREATE TABLE IF NOT EXISTS forecast_model_selections (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    sop_cycle_id INTEGER NOT NULL REFERENCES sop_cycles(id) ON DELETE CASCADE,
+    cycle_zone_id INTEGER NOT NULL REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE,
+    sales_zone_id INTEGER NOT NULL REFERENCES sales_zones(id) ON DELETE RESTRICT,
+    sku_code TEXT NOT NULL,
+    selected_model_id TEXT NOT NULL,
+    selected_method TEXT NOT NULL
+        CHECK (selected_method IN ('grid', 'manual', 'random', 'bayesian')),
+    parameter_sets JSONB NOT NULL DEFAULT '{}'::jsonb,
+    selected_parameters JSONB NOT NULL DEFAULT '{}'::jsonb,
+    source_optimization_job_id INTEGER REFERENCES optimization_jobs(id) ON DELETE SET NULL,
+    selection_source TEXT NOT NULL DEFAULT 'user'
+        CHECK (selection_source IN ('user', 'automatic', 'inherited')),
+    override_reason TEXT,
+    inherited_from_selection_id INTEGER REFERENCES forecast_model_selections(id) ON DELETE SET NULL,
+    selected_by INTEGER NOT NULL REFERENCES users(id),
+    selected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(cycle_zone_id, sku_code)
+);
+
+CREATE TABLE IF NOT EXISTS forecast_model_selection_events (
+    id BIGSERIAL PRIMARY KEY,
+    selection_id INTEGER NOT NULL REFERENCES forecast_model_selections(id) ON DELETE CASCADE,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    sop_cycle_id INTEGER NOT NULL REFERENCES sop_cycles(id) ON DELETE CASCADE,
+    cycle_zone_id INTEGER NOT NULL REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE,
+    sku_code TEXT NOT NULL,
+    event_type TEXT NOT NULL CHECK (event_type IN ('selected', 'changed', 'inherited')),
+    previous_value JSONB,
+    new_value JSONB NOT NULL,
+    reason TEXT,
+    changed_by INTEGER NOT NULL REFERENCES users(id),
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Backfill shared zones, assignments, stable dataset sources and cycle-zone
+-- inputs from the legacy nested-cluster model.
+INSERT INTO sales_zones (
+    company_id, name, description, country_code, region, is_active,
+    created_at, created_by, updated_at, updated_by
+)
+SELECT
+    deduplicated.company_id, deduplicated.name, deduplicated.description,
+    deduplicated.country_code, deduplicated.region, deduplicated.is_active,
+    deduplicated.created_at, deduplicated.created_by,
+    deduplicated.updated_at, deduplicated.updated_by
+FROM (
+    SELECT DISTINCT ON (company_id, lower(name))
+        company_id, name, description, country_code, region, is_active,
+        created_at, created_by, updated_at, updated_by
+    FROM clusters
+    ORDER BY company_id, lower(name), is_active DESC, updated_at DESC, id DESC
+) deduplicated
+ON CONFLICT (company_id, name) DO UPDATE SET
+    description = COALESCE(sales_zones.description, EXCLUDED.description),
+    country_code = COALESCE(sales_zones.country_code, EXCLUDED.country_code),
+    region = COALESCE(sales_zones.region, EXCLUDED.region);
+
+INSERT INTO division_sales_zones (
+    company_id, division_id, sales_zone_id, is_active, assigned_by
+)
+SELECT c.company_id, c.division_id, sz.id, c.is_active, c.created_by
+FROM clusters c
+JOIN sales_zones sz
+  ON sz.company_id = c.company_id AND sz.name = c.name
+ON CONFLICT (division_id, sales_zone_id) DO UPDATE
+SET is_active = EXCLUDED.is_active;
+
+INSERT INTO dataset_sources (
+    company_id, division_id, sales_zone_id, name, description, status,
+    created_at, created_by, updated_at, updated_by
+)
+SELECT DISTINCT ON (d.company_id, d.division_id, sz.id)
+    d.company_id,
+    d.division_id,
+    sz.id,
+    COALESCE(div.name, 'Division') || ' · ' || sz.name,
+    'Migrated dataset source',
+    CASE WHEN d.status = 'deleted' THEN 'deleted' ELSE 'active' END,
+    d.uploaded_at,
+    d.created_by,
+    d.updated_at,
+    d.updated_by
+FROM datasets d
+JOIN clusters c ON c.id = d.cluster_id
+JOIN sales_zones sz
+  ON sz.company_id = c.company_id AND sz.name = c.name
+LEFT JOIN divisions div ON div.id = d.division_id
+WHERE d.division_id IS NOT NULL
+ON CONFLICT (company_id, division_id, sales_zone_id) DO NOTHING;
+
+UPDATE datasets d
+SET sales_zone_id = sz.id,
+    source_id = ds.id
+FROM clusters c
+JOIN sales_zones sz
+  ON sz.company_id = c.company_id AND sz.name = c.name
+JOIN dataset_sources ds
+  ON ds.company_id = c.company_id AND ds.sales_zone_id = sz.id
+WHERE d.cluster_id = c.id
+  AND ds.division_id = d.division_id
+  AND (d.source_id IS NULL OR d.sales_zone_id IS NULL);
+
+WITH numbered AS (
+    SELECT id,
+           ROW_NUMBER() OVER (
+             PARTITION BY source_id ORDER BY uploaded_at, id
+           ) AS version_number
+    FROM datasets
+    WHERE source_id IS NOT NULL
+)
+UPDATE datasets d
+SET version_number = numbered.version_number
+FROM numbered
+WHERE d.id = numbered.id AND d.version_number IS NULL;
+
+INSERT INTO forecast_cycle_zones (
+    company_id, sop_cycle_id, sales_zone_id, dataset_source_id,
+    dataset_version_id, status, cleaning_snapshot, configuration
+)
+SELECT DISTINCT ON (scd.sop_cycle_id, d.sales_zone_id)
+    sc.company_id,
+    sc.id,
+    d.sales_zone_id,
+    d.source_id,
+    d.id,
+    CASE
+      WHEN sc.status = 'completed' THEN 'finalized'
+      WHEN sc.status = 'locked' THEN 'review'
+      ELSE 'draft'
+    END,
+    COALESCE(d.metadata -> 'cleaningMetadata', '{}'::jsonb),
+    COALESCE(sc.settings, '{}'::jsonb)
+FROM sop_cycle_datasets scd
+JOIN sop_cycles sc ON sc.id = scd.sop_cycle_id
+JOIN datasets d ON d.id = scd.dataset_id
+WHERE d.sales_zone_id IS NOT NULL
+ORDER BY scd.sop_cycle_id, d.sales_zone_id, d.version_number DESC NULLS LAST, d.id DESC
+ON CONFLICT (sop_cycle_id, sales_zone_id) DO NOTHING;
 
 -- =====================================================
 -- 8. AGGREGATION & HIERARCHY MANAGEMENT
@@ -456,10 +882,23 @@ CREATE TABLE IF NOT EXISTS sku_aggregatable_value_history (
     sku_id INTEGER NOT NULL REFERENCES skus(id) ON DELETE CASCADE,
     field_def_id INTEGER NOT NULL REFERENCES aggregatable_field_defs(id) ON DELETE CASCADE,
     value TEXT,
+    previous_value TEXT,
+    canonical_phase TEXT CHECK (
+      canonical_phase IS NULL OR canonical_phase IN ('launch', 'stable', 'end-of-life')
+    ),
+    source_dataset_id INTEGER REFERENCES datasets(id) ON DELETE SET NULL,
+    change_type TEXT NOT NULL DEFAULT 'changed' CHECK (
+      change_type IN ('created', 'changed', 'corrected')
+    ),
     changed_at TIMESTAMPTZ DEFAULT now(),
     changed_by INTEGER REFERENCES users(id),
     created_by INTEGER REFERENCES users(id)
 );
+
+ALTER TABLE sku_aggregatable_value_history ADD COLUMN IF NOT EXISTS previous_value TEXT;
+ALTER TABLE sku_aggregatable_value_history ADD COLUMN IF NOT EXISTS canonical_phase TEXT;
+ALTER TABLE sku_aggregatable_value_history ADD COLUMN IF NOT EXISTS source_dataset_id INTEGER REFERENCES datasets(id) ON DELETE SET NULL;
+ALTER TABLE sku_aggregatable_value_history ADD COLUMN IF NOT EXISTS change_type TEXT NOT NULL DEFAULT 'changed';
 
 -- Company Field Mapping (formerly Dataset Aggregatable Field Mapping)
 CREATE TABLE IF NOT EXISTS dataset_aggregatable_field_map (
@@ -552,6 +991,10 @@ CREATE INDEX IF NOT EXISTS idx_clusters_division ON clusters(division_id);
 CREATE INDEX IF NOT EXISTS idx_clusters_company ON clusters(company_id);
 CREATE INDEX IF NOT EXISTS idx_clusters_active ON clusters(is_active);
 CREATE INDEX IF NOT EXISTS idx_clusters_country ON clusters(country_code);
+CREATE INDEX IF NOT EXISTS idx_sales_zones_company ON sales_zones(company_id);
+CREATE INDEX IF NOT EXISTS idx_sales_zones_active ON sales_zones(is_active);
+CREATE INDEX IF NOT EXISTS idx_division_sales_zones_division ON division_sales_zones(division_id);
+CREATE INDEX IF NOT EXISTS idx_division_sales_zones_zone ON division_sales_zones(sales_zone_id);
 
 -- User indexes
 CREATE INDEX IF NOT EXISTS idx_users_company ON users(company_id);
@@ -581,6 +1024,12 @@ CREATE INDEX IF NOT EXISTS idx_sop_cycles_division ON sop_cycles(division_id);
 CREATE INDEX IF NOT EXISTS idx_sop_cycles_config ON sop_cycles(config_id);
 CREATE INDEX IF NOT EXISTS idx_sop_cycles_status ON sop_cycles(status);
 CREATE INDEX IF NOT EXISTS idx_sop_cycles_current ON sop_cycles(is_current);
+CREATE INDEX IF NOT EXISTS idx_sop_cycle_datasets_cycle ON sop_cycle_datasets(sop_cycle_id);
+CREATE INDEX IF NOT EXISTS idx_sop_cycle_datasets_dataset ON sop_cycle_datasets(dataset_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_zones_cycle ON forecast_cycle_zones(sop_cycle_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_zones_zone ON forecast_cycle_zones(sales_zone_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_zones_dataset ON forecast_cycle_zones(dataset_version_id);
+CREATE INDEX IF NOT EXISTS idx_cycle_zones_status ON forecast_cycle_zones(status);
 CREATE INDEX IF NOT EXISTS idx_sop_cycle_configs_company ON sop_cycle_configs(company_id);
 CREATE INDEX IF NOT EXISTS idx_sop_cycle_configs_division ON sop_cycle_configs(division_id);
 CREATE INDEX IF NOT EXISTS idx_sop_cycle_configs_active ON sop_cycle_configs(is_active);
@@ -602,9 +1051,13 @@ CREATE INDEX IF NOT EXISTS idx_sku_cluster_active ON sku_cluster_assignments(is_
 CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id);
 CREATE INDEX IF NOT EXISTS idx_datasets_division ON datasets(division_id);
 CREATE INDEX IF NOT EXISTS idx_datasets_cluster ON datasets(cluster_id);
-CREATE INDEX IF NOT EXISTS idx_datasets_sop_cycle ON datasets(sop_cycle_id);
 CREATE INDEX IF NOT EXISTS idx_datasets_status ON datasets(status);
 CREATE INDEX IF NOT EXISTS idx_datasets_source_type ON datasets(source_type);
+CREATE INDEX IF NOT EXISTS idx_dataset_sources_scope ON dataset_sources(company_id, division_id, sales_zone_id);
+CREATE INDEX IF NOT EXISTS idx_datasets_source_version ON datasets(source_id, version_number DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_datasets_unique_source_version
+ON datasets(source_id, version_number) WHERE source_id IS NOT NULL AND version_number IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_import_batches_company ON dataset_import_batches(company_id);
 
 -- Dataset Lineage indexes
 CREATE INDEX IF NOT EXISTS idx_dataset_lineage_company ON dataset_lineage(company_id);
@@ -625,9 +1078,14 @@ CREATE INDEX IF NOT EXISTS idx_optimization_jobs_cluster ON optimization_jobs(cl
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_user ON optimization_jobs(user_id);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_sku ON optimization_jobs(sku_id);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_dataset ON optimization_jobs(dataset_id);
+CREATE INDEX IF NOT EXISTS idx_optimization_jobs_cycle ON optimization_jobs(sop_cycle_id);
+CREATE INDEX IF NOT EXISTS idx_optimization_jobs_zone ON optimization_jobs(sales_zone_id);
+CREATE INDEX IF NOT EXISTS idx_optimization_jobs_cycle_zone ON optimization_jobs(cycle_zone_id);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_status ON optimization_jobs(status);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_batch ON optimization_jobs(batch_id);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_hash ON optimization_jobs(optimization_hash);
+CREATE INDEX IF NOT EXISTS idx_optimization_jobs_cycle_dataset
+ON optimization_jobs(sop_cycle_id, dataset_id);
 
 -- Optimization Results indexes
 CREATE INDEX IF NOT EXISTS idx_optimization_results_company ON optimization_results(company_id);
@@ -645,15 +1103,33 @@ CREATE INDEX IF NOT EXISTS idx_models_active ON models(is_active);
 -- Forecasts indexes
 CREATE INDEX IF NOT EXISTS idx_forecasts_company ON forecasts(company_id);
 CREATE INDEX IF NOT EXISTS idx_forecasts_cluster ON forecasts(cluster_id);
+CREATE INDEX IF NOT EXISTS idx_forecasts_cycle ON forecasts(sop_cycle_id);
+CREATE INDEX IF NOT EXISTS idx_forecasts_zone ON forecasts(sales_zone_id);
+CREATE INDEX IF NOT EXISTS idx_forecasts_cycle_zone ON forecasts(cycle_zone_id);
+CREATE INDEX IF NOT EXISTS idx_forecasts_cycle_dataset ON forecasts(sop_cycle_id, dataset_id);
 CREATE INDEX IF NOT EXISTS idx_forecasts_dataset_sku ON forecasts(dataset_id, sku_id);
 CREATE INDEX IF NOT EXISTS idx_forecasts_final ON forecasts(is_final_forecast);
 CREATE INDEX IF NOT EXISTS idx_forecasts_hash ON forecasts(forecast_hash);
 CREATE INDEX IF NOT EXISTS idx_field_defs_division ON aggregatable_field_defs(division_id);
 CREATE INDEX IF NOT EXISTS idx_field_map_division ON dataset_aggregatable_field_map(division_id);
+CREATE INDEX IF NOT EXISTS idx_sku_attribute_history_lookup
+ON sku_aggregatable_value_history(company_id, sku_id, field_def_id, changed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sku_attribute_history_dataset
+ON sku_aggregatable_value_history(source_dataset_id);
 
--- Add a partial unique index for final forecasts per cluster
+CREATE INDEX IF NOT EXISTS idx_cycle_finalizations_cycle
+ON forecast_cycle_finalizations(sop_cycle_id, version DESC);
+CREATE INDEX IF NOT EXISTS idx_zone_finalizations_cycle
+ON forecast_zone_finalizations(sop_cycle_id, sales_zone_id, version DESC);
+CREATE INDEX IF NOT EXISTS idx_model_selections_scope
+ON forecast_model_selections(company_id, sop_cycle_id, cycle_zone_id, sku_code);
+CREATE INDEX IF NOT EXISTS idx_model_selection_events_selection
+ON forecast_model_selection_events(selection_id, changed_at DESC);
+
+-- Final forecasts are unique inside a planning cycle, not across dataset history.
+DROP INDEX IF EXISTS idx_final_forecast_unique_cluster;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_final_forecast_unique_cluster
-ON forecasts (company_id, cluster_id, dataset_id, sku_id)
+ON forecasts (company_id, sop_cycle_id, dataset_id, sku_id)
 WHERE is_final_forecast;
 
 -- =====================================================
@@ -669,14 +1145,16 @@ BEGIN
 END;
 $$ language 'plpgsql';
 
--- Function to ensure only one current S&OP cycle per company
+-- Function to ensure only one current S&OP cycle per company and division
 CREATE OR REPLACE FUNCTION ensure_single_current_sop_cycle()
 RETURNS TRIGGER AS $$
 BEGIN
     IF NEW.is_current = TRUE THEN
         UPDATE sop_cycles 
         SET is_current = FALSE 
-        WHERE company_id = NEW.company_id AND id != NEW.id;
+        WHERE company_id = NEW.company_id
+          AND division_id IS NOT DISTINCT FROM NEW.division_id
+          AND id != NEW.id;
     END IF;
     RETURN NEW;
 END;
@@ -727,6 +1205,21 @@ CREATE TRIGGER update_divisions_updated_at
 DROP TRIGGER IF EXISTS update_clusters_updated_at ON clusters;
 CREATE TRIGGER update_clusters_updated_at
     BEFORE UPDATE ON clusters
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS update_sales_zones_updated_at ON sales_zones;
+CREATE TRIGGER update_sales_zones_updated_at
+    BEFORE UPDATE ON sales_zones
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS update_dataset_sources_updated_at ON dataset_sources;
+CREATE TRIGGER update_dataset_sources_updated_at
+    BEFORE UPDATE ON dataset_sources
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS update_cycle_zones_updated_at ON forecast_cycle_zones;
+CREATE TRIGGER update_cycle_zones_updated_at
+    BEFORE UPDATE ON forecast_cycle_zones
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 DROP TRIGGER IF EXISTS update_users_updated_at ON users;

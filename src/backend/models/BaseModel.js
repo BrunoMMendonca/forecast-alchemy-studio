@@ -4,6 +4,7 @@ export class BaseModel {
     this.parameters = parameters;
     this.name = 'BaseModel';
     this.columnMapping = null; // Will be set during training
+    this.modelContext = {};
   }
 
   // Helper method to get column value using mapping or fallback
@@ -38,6 +39,13 @@ export class BaseModel {
     throw new Error('train() method must be implemented by subclass');
   }
 
+  // Canonical fit entry point. Existing statistical models keep train() while
+  // future ML adapters can override fit() without changing the evaluator.
+  fit(data, context = {}) {
+    this.modelContext = { ...this.modelContext, ...context };
+    return this.train(data, context);
+  }
+
   // Make predictions for future periods
   predict(periods) {
     throw new Error('predict() method must be implemented by subclass');
@@ -61,6 +69,44 @@ export class BaseModel {
   // Get model name
   getName() {
     return this.name;
+  }
+
+  getSerializableState() {
+    return Object.fromEntries(
+      Object.entries(this)
+        .filter(([key, value]) =>
+          !['parameters', 'columnMapping', 'modelContext'].includes(key)
+          && typeof value !== 'function'
+        )
+    );
+  }
+
+  restoreSerializableState(state = {}) {
+    Object.assign(this, state);
+    return this;
+  }
+
+  serialize() {
+    return {
+      contractVersion: 1,
+      artifactFormat: 'forecast-alchemy-model/v1',
+      modelId: this.constructor.metadata?.id || this.constructor.name,
+      parameters: this.getParameters(),
+      context: this.modelContext,
+      state: this.getSerializableState()
+    };
+  }
+
+  static deserialize(artifact) {
+    if (!artifact || artifact.contractVersion !== 1) {
+      throw new Error('Unsupported model artifact contract.');
+    }
+    const instance = new this(
+      artifact.parameters || {},
+      artifact.context?.seasonalPeriod
+    );
+    instance.modelContext = artifact.context || {};
+    return instance.restoreSerializableState(artifact.state || {});
   }
 
   // Add a static helper to get defaultParameters from parameters array
@@ -87,4 +133,4 @@ export class BaseModel {
     // Fallback: return default parameters
     return [this.metadata?.defaultParameters || {}];
   }
-} 
+}
