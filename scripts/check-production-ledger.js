@@ -55,6 +55,9 @@ for (const item of ledger.items || []) {
 if ((ledger.items || []).length !== 11) {
   errors.push(`Expected 11 priorities, found ${(ledger.items || []).length}`);
 }
+if (releaseMode && ledger.releaseStatus !== 'ready') {
+  errors.push(`Release blocked by top-level releaseStatus "${ledger.releaseStatus}"`);
+}
 
 const counts = (ledger.items || []).reduce((summary, item) => {
   summary[item.status] = (summary[item.status] || 0) + 1;

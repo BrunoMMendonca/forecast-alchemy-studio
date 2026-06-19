@@ -25,7 +25,7 @@ assert.match(workflow, /playwright-report/, 'Playwright reports must be uploaded
 assert.match(workflow, /test-results/, 'Playwright traces, videos, and screenshots must be uploaded.');
 
 for (const script of [
-  'test:production-ledger',
+  'test:production-ledger-release',
   'test:legacy-retirement',
   'test:organization-workflow',
   'test:multi-division-import',

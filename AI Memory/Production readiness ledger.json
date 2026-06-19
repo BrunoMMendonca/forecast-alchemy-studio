@@ -2,7 +2,7 @@
   "version": 1,
   "scope": "Forecast Alchemy production-readiness priorities",
   "allowedStatuses": ["pending", "in_progress", "verified", "blocked"],
-  "releaseStatus": "blocked",
+  "releaseStatus": "ready",
   "items": [
     {
       "id": "PRD-001",

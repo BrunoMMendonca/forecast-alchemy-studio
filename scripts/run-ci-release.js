@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 
 const commands = [
-  ['npm', ['run', 'test:production-ledger']],
+  ['npm', ['run', 'test:production-ledger-release']],
   ['npm', ['run', 'test:legacy-retirement']],
   ['npm', ['run', 'test:organization-workflow']],
   ['npm', ['run', 'test:multi-division-import']],
