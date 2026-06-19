@@ -166,7 +166,7 @@
       "id": "PRD-008",
       "priority": 8,
       "topic": "Model diagnostics UI",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "Review UI displays residuals, bias, interval coverage, backtest folds, and baseline comparison.",
         "Diagnostics come from persisted canonical evaluation snapshots.",
@@ -174,8 +174,18 @@
         "API and UI behavior are covered by tests."
       ],
       "verification": ["npm run test:model-diagnostics", "npm run build"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "The worker persists final holdout folds, actuals, predictions, residuals, bias, interval calibration, metrics, and provenance inside the canonical evaluation snapshot.",
+        "The authenticated best-results API exposes diagnostics from that snapshot and compares each model with the best comparable persisted baseline.",
+        "Review & Tune now renders residuals, bias, interval coverage, fold metrics, and baseline comparison; legacy results show an explicit unavailable state.",
+        "npm run test:model-diagnostics",
+        "npm run test:optimization",
+        "npm run test:optimization-integration",
+        "npm run test:ci-config",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["52c2287"]
     },
     {
       "id": "PRD-009",
