@@ -22,6 +22,7 @@ try {
        zone.sales_zone_id
      FROM user_sessions session
      JOIN users ON users.id = session.user_id
+     JOIN companies company ON company.id = users.company_id
      JOIN sop_cycles cycle
        ON cycle.company_id = users.company_id
       AND cycle.division_id IS NOT NULL

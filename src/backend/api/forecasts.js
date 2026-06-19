@@ -104,6 +104,86 @@ router.get('/selections', authenticateToken, async (req, res) => {
   }
 });
 
+router.get('/results', authenticateToken, async (req, res) => {
+  try {
+    const cycleZoneId = Number(req.query.cycleZoneId);
+    if (!Number.isInteger(cycleZoneId) || cycleZoneId <= 0) {
+      return res.status(400).json({ error: 'A valid cycleZoneId is required.' });
+    }
+    const result = await pgPool.query(
+      `SELECT DISTINCT ON (job.sku_code, canonical_model.model_id)
+         forecast.id,
+         job.sku_code,
+         canonical_model.model_id,
+         forecast.method_type,
+         forecast.parameters,
+         forecast.predictions,
+         forecast.optimization_id,
+         forecast.generated_at,
+         score.composite_score
+       FROM forecasts forecast
+       JOIN optimization_jobs job ON job.id = forecast.job_id
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(
+           job.payload ->> 'requestedModelId',
+           job.payload -> 'modelTypes' ->> 0
+         ) AS model_id
+       ) canonical_model
+       LEFT JOIN optimization_results result ON result.job_id = job.id
+       LEFT JOIN LATERAL (
+         SELECT MAX(
+           CASE
+             WHEN score_item ->> 'compositeScore' ~ '^-?[0-9]+([.][0-9]+)?$'
+             THEN (score_item ->> 'compositeScore')::numeric
+             ELSE NULL
+           END
+         ) AS composite_score
+         FROM jsonb_array_elements(
+           CASE
+             WHEN jsonb_typeof(result.scores) = 'array' THEN result.scores
+             ELSE '[]'::jsonb
+           END
+         ) score_item
+         WHERE COALESCE((score_item ->> 'success')::boolean, TRUE)
+       ) score ON TRUE
+       JOIN forecast_cycle_zones zone ON zone.id = forecast.cycle_zone_id
+       WHERE forecast.company_id = $1
+         AND forecast.cycle_zone_id = $2
+         AND zone.company_id = $1
+       ORDER BY
+         job.sku_code,
+         canonical_model.model_id,
+        score.composite_score DESC NULLS LAST,
+         forecast.generated_at DESC,
+         forecast.id DESC`,
+      [req.user.company_id, cycleZoneId]
+    );
+    const forecasts = result.rows.map(row => {
+      const canonicalModelId = getCanonicalModelId(row.model_id) || row.model_id;
+      const definition = getModelDefinition(canonicalModelId);
+      return {
+        id: row.id,
+        sku: row.sku_code,
+        model: canonicalModelId,
+        modelId: canonicalModelId,
+        displayName: definition?.ModelClass?.metadata?.displayName || canonicalModelId,
+        method: row.method_type,
+        parameters: row.parameters || {},
+        predictions: row.predictions || [],
+        compositeScore: row.composite_score === null
+          ? undefined
+          : Number(row.composite_score),
+        optimizationId: row.optimization_id,
+        generatedAt: row.generated_at
+      };
+    });
+    res.json({ forecasts });
+  } catch (error) {
+    console.error('[forecast-results] Failed to load cycle-zone forecasts:', error);
+    res.status(500).json({ error: 'Failed to load forecast results.' });
+  }
+});
+
 router.put('/selections/:cycleZoneId/:sku', authenticateToken, async (req, res) => {
   const client = await pgPool.connect();
   try {

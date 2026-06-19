@@ -56,6 +56,7 @@ export const StepContent: React.FC<StepContentProps> = ({
   onAIFailure,
   models,
   updateModel,
+  setForecastResults,
   onRunOptimization,
   activeCycle,
 }) => {
@@ -377,7 +378,24 @@ export const StepContent: React.FC<StepContentProps> = ({
               cycleZoneId={activeZone?.cycleZoneId}
             />
             <div className="flex justify-end">
-              <Button onClick={() => handleStepChange(6)}>Approve forecast</Button>
+              <Button
+                onClick={async () => {
+                  if (!activeZone?.cycleZoneId) return;
+                  const token = localStorage.getItem('sessionToken');
+                  const response = await fetch(
+                    `/api/forecast/results?cycleZoneId=${activeZone.cycleZoneId}`,
+                    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                  );
+                  const result = await response.json().catch(() => ({}));
+                  if (!response.ok) {
+                    throw new Error(result.error || 'Failed to load forecast results.');
+                  }
+                  setForecastResults(result.forecasts || []);
+                  handleStepChange(6);
+                }}
+              >
+                Approve forecast
+              </Button>
             </div>
           </div>
         );

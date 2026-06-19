@@ -558,9 +558,15 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
                   </tbody>
                 </table>
               </div>
-            </CardContent>
-          </Card>
+          </CardContent>
+        </Card>
+        <div className="flex justify-end">
+          <Button onClick={handleFinalizeForecast} disabled={showExportSection}>
+            <CheckCircle className="mr-2 h-4 w-4" />
+            {showExportSection ? 'Forecast finalized' : 'Finalize forecast'}
+          </Button>
         </div>
+      </div>
 
       {/* Step 2: Export Section */}
       {showExportSection && (
