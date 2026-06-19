@@ -15,6 +15,7 @@ export function createPersistedModelDiagnostics(results = []) {
         actual,
         predictions,
         residuals: actual.map((value, index) => value - predictions[index]),
+        featureSnapshot: fold.featureSnapshot || null,
         metrics: fold.metrics || {}
       };
     }) : [];

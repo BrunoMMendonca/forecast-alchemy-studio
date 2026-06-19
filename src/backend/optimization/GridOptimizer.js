@@ -390,7 +390,8 @@ export class GridOptimizer {
     folds,
     seasonalPeriod = null,
     metricWeights = null,
-    shouldCancel = null
+    shouldCancel = null,
+    featureContext = null
   ) {
     const startTime = Date.now();
     try {
@@ -401,7 +402,8 @@ export class GridOptimizer {
         folds,
         seasonalPeriod,
         metricWeights,
-        shouldCancel
+        shouldCancel,
+        featureContext
       });
       const duration = Date.now() - startTime;
       return {
@@ -586,7 +588,8 @@ export class GridOptimizer {
           plan.tuning.length > 0 ? plan.tuning : plan.final,
           seasonalPeriod,
           metricWeights,
-          checkpoint
+          checkpoint,
+          control.featureContext || null
         );
         result.evaluationStage = plan.tuning.length > 0 ? 'tuning' : 'final';
         results.push(result);
@@ -625,7 +628,8 @@ export class GridOptimizer {
         evaluationPlans[modelType].final,
         seasonalPeriod,
         metricWeights,
-        checkpoint
+        checkpoint,
+        control.featureContext || null
       );
       Object.assign(tuningWinner, {
         ...finalEvaluation,

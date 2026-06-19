@@ -10,12 +10,24 @@ async function initializeDatabase() {
   try {
     console.log('Initializing PostgreSQL database...');
     
-    // Read the schema SQL file
-    const schemaPath = path.resolve(__dirname, '../../database/schema.sql');
-    const schemaSQL = fs.readFileSync(schemaPath, 'utf-8');
-    
-    // Execute the schema
-    await pgPool.query(schemaSQL);
+    const migrationsTableExists = await pgPool.query(
+      `SELECT to_regclass('public.schema_migrations') IS NOT NULL AS exists`
+    );
+    let legacyRetirementApplied = false;
+    if (migrationsTableExists.rows[0].exists) {
+      const retirement = await pgPool.query(
+        `SELECT 1 FROM schema_migrations
+         WHERE filename = '20260619_retire_legacy_cycle_dataset_schema.sql'`
+      );
+      legacyRetirementApplied = retirement.rowCount > 0;
+    }
+    if (!legacyRetirementApplied) {
+      const schemaPath = path.resolve(__dirname, '../../database/schema.sql');
+      const schemaSQL = fs.readFileSync(schemaPath, 'utf-8');
+      await pgPool.query(schemaSQL);
+    } else {
+      console.log('Legacy bootstrap skipped: retirement migration is already applied.');
+    }
 
     const migrationsDirectory = path.resolve(__dirname, '../../database/migrations');
     await pgPool.query(

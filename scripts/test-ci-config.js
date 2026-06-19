@@ -32,6 +32,7 @@ for (const script of [
   'test:product-lifecycle-integration',
   'test:models',
   'test:model-diagnostics',
+  'test:external-features',
   'test:optimization',
   'test:optimization-integration',
   'test:optimization-security',

@@ -1,3 +1,5 @@
+import { prepareFeatureContext } from '../features/ExternalFeatureContract.js';
+
 function valuesFromRows(rows) {
   return rows.map(row => Number(
     typeof row === 'object'
@@ -248,20 +250,41 @@ export class TimeSeriesEvaluator {
     this.modelFactory = modelFactory;
   }
 
-  async evaluateFold({ modelType, parameters, data, fold, seasonalPeriod }) {
+  async evaluateFold({
+    modelType,
+    parameters,
+    data,
+    fold,
+    seasonalPeriod,
+    featureContext = null
+  }) {
     const trainingRows = data.slice(fold.trainingStart, fold.trainingEnd);
     const validationRows = data.slice(fold.validationStart, fold.validationEnd);
+    const forecastOrigin = trainingRows.at(-1)?.Date
+      || trainingRows.at(-1)?.date
+      || new Date(Date.UTC(2000, 0, fold.trainingEnd)).toISOString();
+    const trainingFeatures = prepareFeatureContext({
+      targetRows: trainingRows,
+      records: featureContext?.records || [],
+      forecastOrigin,
+      skuCode: featureContext?.skuCode
+    });
+    const validationFeatures = prepareFeatureContext({
+      targetRows: validationRows,
+      records: featureContext?.records || [],
+      forecastOrigin,
+      skuCode: featureContext?.skuCode
+    });
     const model = await this.modelFactory.createModel(modelType, parameters, seasonalPeriod);
     await model.fit(trainingRows, {
       seasonalPeriod,
-      featureSchema: {
-        target: 'Sales',
-        timestamp: 'Date',
-        entity: 'Material Code',
-        exogenous: []
-      }
+      featureSchema: trainingFeatures.schema,
+      externalFeatures: trainingFeatures
     });
-    const predictions = (await model.predict(validationRows.length)).map(Number);
+    const predictions = (await model.predict(validationRows.length, {
+      featureSchema: validationFeatures.schema,
+      externalFeatures: validationFeatures
+    })).map(Number);
     if (predictions.length !== validationRows.length || !predictions.every(Number.isFinite)) {
       throw new Error(`${modelType} returned invalid predictions.`);
     }
@@ -271,6 +294,14 @@ export class TimeSeriesEvaluator {
       ...fold,
       actual,
       predictions,
+      featureSnapshot: {
+        forecastOrigin: trainingFeatures.forecastOrigin,
+        schema: trainingFeatures.schema,
+        trainingSnapshotHash: trainingFeatures.snapshotHash,
+        validationSnapshotHash: validationFeatures.snapshotHash,
+        availableRecordCount: validationFeatures.availableRecordCount,
+        excludedUnavailableCount: validationFeatures.excludedUnavailableCount
+      },
       metrics: calculateForecastMetrics({
         actual,
         predicted: predictions,
@@ -287,7 +318,8 @@ export class TimeSeriesEvaluator {
     folds,
     seasonalPeriod,
     metricWeights,
-    shouldCancel = null
+    shouldCancel = null,
+    featureContext = null
   }) {
     if (!Array.isArray(folds) || folds.length === 0) {
       throw new Error('At least one evaluation fold is required.');
@@ -307,7 +339,8 @@ export class TimeSeriesEvaluator {
         parameters,
         data,
         fold,
-        seasonalPeriod
+        seasonalPeriod,
+        featureContext
       }));
     }
     return {

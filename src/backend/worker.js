@@ -11,6 +11,10 @@ import {
   canonicalizeTimeSeries
 } from './optimization/TimeSeriesCanonicalizer.js';
 import { createPersistedModelDiagnostics } from './optimization/ModelDiagnostics.js';
+import {
+  buildFeatureSchema,
+  prepareFeatureContext
+} from './features/ExternalFeatureContract.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -30,6 +34,36 @@ const dbGet = async (sql, params = []) => {
 const dbRun = async (sql, params = []) => {
     const result = await pgPool.query(sql, params);
     return result;
+};
+
+const loadExternalFeatureRecords = async ({
+  companyId,
+  cycleZoneId,
+  skuCode,
+  queryable = pgPool
+}) => {
+  if (!cycleZoneId || !skuCode) return [];
+  const result = await queryable.query(
+    `SELECT value.sku_code AS "skuCode",
+            value.feature_date AS "featureDate",
+            value.value,
+            value.available_at AS "availableAt",
+            definition.name,
+            definition.role,
+            definition.data_type AS "dataType"
+     FROM external_feature_values value
+     JOIN external_feature_definitions definition
+       ON definition.id = value.feature_definition_id
+     JOIN forecast_cycle_zones zone
+       ON zone.dataset_source_id = value.dataset_source_id
+     WHERE value.company_id = $1
+       AND zone.company_id = $1
+       AND zone.id = $2
+       AND value.sku_code = $3
+     ORDER BY value.feature_date, definition.name, value.available_at`,
+    [companyId, cycleZoneId, skuCode]
+  );
+  return result.rows;
 };
 
 // --- DEBUG LOGGING FOR $2 PARAMETER QUERIES ---
@@ -275,6 +309,12 @@ export class OptimizationWorker {
         missingPeriodPolicy: 'zero'
       });
       data = canonicalSeries.data;
+      const externalFeatureRecords = await loadExternalFeatureRecords({
+        companyId: job.company_id,
+        cycleZoneId,
+        skuCode: sku
+      });
+      const externalFeatureSchema = buildFeatureSchema(externalFeatureRecords);
       const evaluationSnapshot = {
         version: 1,
         datasetId: Number(datasetId),
@@ -292,14 +332,12 @@ export class OptimizationWorker {
           codeVersion: process.env.GIT_COMMIT || process.env.APP_VERSION || '0.0.0',
           randomSeed: Number(jobData.evaluationConfig?.randomSeed || 42),
           featureSchema: {
-            target: 'Sales',
-            timestamp: 'Date',
-            entity: 'Material Code',
-            exogenous: []
+            ...externalFeatureSchema
           },
           exogenousData: {
-            available: false,
-            fields: []
+            available: externalFeatureRecords.length > 0,
+            fields: externalFeatureSchema.exogenous,
+            recordCount: externalFeatureRecords.length
           },
           artifactFormat: 'forecast-alchemy-model/v1',
           artifactReference: null
@@ -389,7 +427,13 @@ export class OptimizationWorker {
           seasonalPeriod,
           metricWeights,
           jobData.evaluationConfig || {},
-          { shouldCancel }
+          {
+            shouldCancel,
+            featureContext: {
+              records: externalFeatureRecords,
+              skuCode: sku
+            }
+          }
         );
         evaluationSnapshot.evaluationConfig = results.evaluationConfig;
         evaluationSnapshot.evaluationPlans = results.evaluationPlans;
@@ -501,7 +545,11 @@ export class OptimizationWorker {
           {
             ...job,
             sales_zone_id: salesZoneId,
-            cycle_zone_id: cycleZoneId
+            cycle_zone_id: cycleZoneId,
+            external_feature_context: {
+              records: externalFeatureRecords,
+              skuCode: sku
+            }
           },
           client
         );
@@ -826,6 +874,24 @@ async function generateForecastsFromOptimizationResults(
 
     // Get the last date to generate forecast dates from
     const lastDate = new Date(Math.max(...sortedData.map(d => new Date(d[dateColumnName] || d['Date']).getTime())));
+    const externalFeatureContext = job?.external_feature_context || {
+      records: await loadExternalFeatureRecords({
+        companyId,
+        cycleZoneId,
+        skuCode: sku,
+        queryable
+      }),
+      skuCode: sku
+    };
+    const inferenceCutoff = job?.payload?.featureAvailabilityCutoff
+      || job?.created_at
+      || new Date().toISOString();
+    const trainingFeatures = prepareFeatureContext({
+      targetRows: sortedData,
+      records: externalFeatureContext.records,
+      forecastOrigin: inferenceCutoff,
+      skuCode: sku
+    });
     
     // Detect data frequency
     // const frequency = inferDateFrequency(sortedData.map(d => d[dateColumnName] || d['Date'])); // This line is removed as frequency is now a parameter
@@ -860,12 +926,8 @@ async function generateForecastsFromOptimizationResults(
         // Train the model
         await instance.fit(sortedData, {
           seasonalPeriod,
-          featureSchema: {
-            target: 'Sales',
-            timestamp: 'Date',
-            entity: 'Material Code',
-            exogenous: []
-          }
+          featureSchema: trainingFeatures.schema,
+          externalFeatures: trainingFeatures
         });
         modelArtifacts.push(instance.serialize());
 
@@ -899,7 +961,17 @@ async function generateForecastsFromOptimizationResults(
             }
 
             // Predict for this period
-            const predictions = instance.predict(period);
+            const forecastFeatureRows = forecastDates.map(date => ({ Date: date }));
+            const forecastFeatures = prepareFeatureContext({
+              targetRows: forecastFeatureRows,
+              records: externalFeatureContext.records,
+              forecastOrigin: inferenceCutoff,
+              skuCode: sku
+            });
+            const predictions = instance.predict(period, {
+              featureSchema: forecastFeatures.schema,
+              externalFeatures: forecastFeatures
+            });
 
             // Format predictions
             const formattedPredictions = predictions.map((value, i) => ({

@@ -8,6 +8,7 @@ const commands = [
   ['npm', ['run', 'test:product-lifecycle-integration']],
   ['npm', ['run', 'test:models']],
   ['npm', ['run', 'test:model-diagnostics']],
+  ['npm', ['run', 'test:external-features']],
   ['npm', ['run', 'test:optimization']],
   ['npm', ['run', 'test:optimization-integration']],
   ['npm', ['run', 'test:optimization-security']],

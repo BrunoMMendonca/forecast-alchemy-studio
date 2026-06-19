@@ -33,7 +33,8 @@
     "test:monitoring": "node --import=dotenv/config scripts/test-monitoring.js",
     "benchmark:generate": "node scripts/generate-large-company-csv.js && node scripts/test-benchmark-generator.js",
     "benchmark:large-company": "npm run benchmark:generate && node scripts/benchmark-large-company.js",
-    "test:model-diagnostics": "node scripts/test-model-diagnostics.js"
+    "test:model-diagnostics": "node scripts/test-model-diagnostics.js",
+    "test:external-features": "node --import=dotenv/config scripts/test-external-features.js"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

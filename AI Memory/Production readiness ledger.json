@@ -191,7 +191,7 @@
       "id": "PRD-009",
       "priority": 9,
       "topic": "External-feature support",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "Promotions, prices, holidays, stockouts, and generic future features have an authenticated tenant-scoped data contract.",
         "Feature values carry availability timestamps and are excluded when unavailable at a forecast origin.",

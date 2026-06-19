@@ -519,6 +519,40 @@ CREATE TABLE IF NOT EXISTS time_series_data (
     UNIQUE(dataset_id, sku_id, date)
 );
 
+-- External drivers are versioned by when they became knowable. This allows
+-- backtests and forecasts to use the same schema without future leakage.
+CREATE TABLE IF NOT EXISTS external_feature_definitions (
+    id SERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'generic'
+        CHECK (role IN ('promotion', 'price', 'holiday', 'stockout', 'generic')),
+    data_type TEXT NOT NULL DEFAULT 'number'
+        CHECK (data_type IN ('number', 'boolean', 'text')),
+    description TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(company_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS external_feature_values (
+    id BIGSERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    dataset_source_id INTEGER NOT NULL REFERENCES dataset_sources(id) ON DELETE CASCADE,
+    feature_definition_id INTEGER NOT NULL REFERENCES external_feature_definitions(id) ON DELETE CASCADE,
+    sku_code TEXT NOT NULL,
+    feature_date DATE NOT NULL,
+    value JSONB NOT NULL,
+    available_at TIMESTAMPTZ NOT NULL,
+    source_reference TEXT,
+    imported_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (
+        company_id, dataset_source_id, feature_definition_id,
+        sku_code, feature_date, available_at
+    )
+);
+
 -- =====================================================
 -- 7. FORECASTING & OPTIMIZATION
 -- =====================================================
@@ -773,40 +807,49 @@ JOIN sales_zones sz
 ON CONFLICT (division_id, sales_zone_id) DO UPDATE
 SET is_active = EXCLUDED.is_active;
 
-INSERT INTO dataset_sources (
-    company_id, division_id, sales_zone_id, name, description, status,
-    created_at, created_by, updated_at, updated_by
-)
-SELECT DISTINCT ON (d.company_id, d.division_id, sz.id)
-    d.company_id,
-    d.division_id,
-    sz.id,
-    COALESCE(div.name, 'Division') || ' · ' || sz.name,
-    'Migrated dataset source',
-    CASE WHEN d.status = 'deleted' THEN 'deleted' ELSE 'active' END,
-    d.uploaded_at,
-    d.created_by,
-    d.updated_at,
-    d.updated_by
-FROM datasets d
-JOIN clusters c ON c.id = d.cluster_id
-JOIN sales_zones sz
-  ON sz.company_id = c.company_id AND sz.name = c.name
-LEFT JOIN divisions div ON div.id = d.division_id
-WHERE d.division_id IS NOT NULL
-ON CONFLICT (company_id, division_id, sales_zone_id) DO NOTHING;
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'datasets'
+          AND column_name = 'cluster_id'
+    ) THEN
+        EXECUTE $migration$
+            INSERT INTO dataset_sources (
+                company_id, division_id, sales_zone_id, name, description, status,
+                created_at, created_by, updated_at, updated_by
+            )
+            SELECT DISTINCT ON (d.company_id, d.division_id, sz.id)
+                d.company_id, d.division_id, sz.id,
+                COALESCE(div.name, 'Division') || ' · ' || sz.name,
+                'Migrated dataset source',
+                CASE WHEN d.status = 'deleted' THEN 'deleted' ELSE 'active' END,
+                d.uploaded_at, d.created_by, d.updated_at, d.updated_by
+            FROM datasets d
+            JOIN clusters c ON c.id = d.cluster_id
+            JOIN sales_zones sz
+              ON sz.company_id = c.company_id AND sz.name = c.name
+            LEFT JOIN divisions div ON div.id = d.division_id
+            WHERE d.division_id IS NOT NULL
+            ON CONFLICT (company_id, division_id, sales_zone_id) DO NOTHING
+        $migration$;
 
-UPDATE datasets d
-SET sales_zone_id = sz.id,
-    source_id = ds.id
-FROM clusters c
-JOIN sales_zones sz
-  ON sz.company_id = c.company_id AND sz.name = c.name
-JOIN dataset_sources ds
-  ON ds.company_id = c.company_id AND ds.sales_zone_id = sz.id
-WHERE d.cluster_id = c.id
-  AND ds.division_id = d.division_id
-  AND (d.source_id IS NULL OR d.sales_zone_id IS NULL);
+        EXECUTE $migration$
+            UPDATE datasets d
+            SET sales_zone_id = sz.id, source_id = ds.id
+            FROM clusters c
+            JOIN sales_zones sz
+              ON sz.company_id = c.company_id AND sz.name = c.name
+            JOIN dataset_sources ds
+              ON ds.company_id = c.company_id AND ds.sales_zone_id = sz.id
+            WHERE d.cluster_id = c.id
+              AND ds.division_id = d.division_id
+              AND (d.source_id IS NULL OR d.sales_zone_id IS NULL)
+        $migration$;
+    END IF;
+END
+$$;
 
 WITH numbered AS (
     SELECT id,
@@ -1015,7 +1058,6 @@ CREATE INDEX IF NOT EXISTS idx_user_sessions_active ON user_sessions(is_active);
 CREATE INDEX IF NOT EXISTS idx_user_roles_user ON user_roles(user_id);
 CREATE INDEX IF NOT EXISTS idx_user_roles_company ON user_roles(company_id);
 CREATE INDEX IF NOT EXISTS idx_user_roles_division ON user_roles(division_id);
-CREATE INDEX IF NOT EXISTS idx_user_roles_cluster ON user_roles(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_user_roles_active ON user_roles(is_active);
 
 -- S&OP Cycle indexes
@@ -1044,13 +1086,11 @@ CREATE INDEX IF NOT EXISTS idx_skus_code ON skus(sku_code);
 -- SKU Cluster Assignment indexes
 CREATE INDEX IF NOT EXISTS idx_sku_cluster_company ON sku_cluster_assignments(company_id);
 CREATE INDEX IF NOT EXISTS idx_sku_cluster_sku ON sku_cluster_assignments(sku_id);
-CREATE INDEX IF NOT EXISTS idx_sku_cluster_cluster ON sku_cluster_assignments(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_sku_cluster_active ON sku_cluster_assignments(is_active);
 
 -- Dataset indexes
 CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id);
 CREATE INDEX IF NOT EXISTS idx_datasets_division ON datasets(division_id);
-CREATE INDEX IF NOT EXISTS idx_datasets_cluster ON datasets(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_datasets_status ON datasets(status);
 CREATE INDEX IF NOT EXISTS idx_datasets_source_type ON datasets(source_type);
 CREATE INDEX IF NOT EXISTS idx_dataset_sources_scope ON dataset_sources(company_id, division_id, sales_zone_id);
@@ -1071,10 +1111,15 @@ CREATE INDEX IF NOT EXISTS idx_time_series_dataset ON time_series_data(dataset_i
 CREATE INDEX IF NOT EXISTS idx_time_series_sku ON time_series_data(sku_id);
 CREATE INDEX IF NOT EXISTS idx_time_series_date ON time_series_data(date);
 CREATE INDEX IF NOT EXISTS idx_time_series_dataset_sku_date ON time_series_data(dataset_id, sku_id, date);
+CREATE INDEX IF NOT EXISTS idx_external_feature_values_lookup
+    ON external_feature_values (
+        company_id, dataset_source_id, sku_code, feature_date, available_at
+    );
+CREATE INDEX IF NOT EXISTS idx_external_feature_values_availability
+    ON external_feature_values (company_id, available_at);
 
 -- Optimization Jobs indexes
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_company ON optimization_jobs(company_id);
-CREATE INDEX IF NOT EXISTS idx_optimization_jobs_cluster ON optimization_jobs(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_user ON optimization_jobs(user_id);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_sku ON optimization_jobs(sku_id);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_dataset ON optimization_jobs(dataset_id);
@@ -1097,12 +1142,10 @@ WHERE hash IS NOT NULL AND model_id IS NOT NULL AND method IS NOT NULL;
 
 -- Models indexes
 CREATE INDEX IF NOT EXISTS idx_models_company ON models(company_id);
-CREATE INDEX IF NOT EXISTS idx_models_cluster ON models(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_models_active ON models(is_active);
 
 -- Forecasts indexes
 CREATE INDEX IF NOT EXISTS idx_forecasts_company ON forecasts(company_id);
-CREATE INDEX IF NOT EXISTS idx_forecasts_cluster ON forecasts(cluster_id);
 CREATE INDEX IF NOT EXISTS idx_forecasts_cycle ON forecasts(sop_cycle_id);
 CREATE INDEX IF NOT EXISTS idx_forecasts_zone ON forecasts(sales_zone_id);
 CREATE INDEX IF NOT EXISTS idx_forecasts_cycle_zone ON forecasts(cycle_zone_id);
