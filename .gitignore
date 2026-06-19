@@ -18,6 +18,8 @@ dist-ssr
 *.sqlite
 *.sqlite3
 uploads/
+playwright-report/
+test-results/
 
 # Editor directories and files
 .vscode/*

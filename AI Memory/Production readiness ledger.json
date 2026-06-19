@@ -73,7 +73,7 @@
       "id": "PRD-004",
       "priority": 4,
       "topic": "Browser end-to-end forecast workflow",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "A browser test covers upload, cleaning approval, optimization, model selection, and zone finalization.",
         "The test uses an isolated tenant fixture and cleans up after itself.",
