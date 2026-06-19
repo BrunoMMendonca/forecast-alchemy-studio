@@ -28,7 +28,7 @@
       "id": "PRD-002",
       "priority": 2,
       "topic": "Autosaved override-reason dialog",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "No production UI uses window.prompt for override reasons.",
         "Manual override reasons are edited in an accessible dialog.",
@@ -36,8 +36,14 @@
         "Selections preserve user, timestamp, and reason."
       ],
       "verification": ["npm run test:override-dialog", "npm run build"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "Accessible autosaved override dialog replaces all production window.prompt calls.",
+        "npm run test:override-dialog",
+        "npm run test:model-selections",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["dabdacf"]
     },
     {
       "id": "PRD-003",
