@@ -191,7 +191,7 @@
       "id": "PRD-009",
       "priority": 9,
       "topic": "External-feature support",
-      "status": "in_progress",
+      "status": "verified",
       "acceptanceCriteria": [
         "Promotions, prices, holidays, stockouts, and generic future features have an authenticated tenant-scoped data contract.",
         "Feature values carry availability timestamps and are excluded when unavailable at a forecast origin.",
@@ -199,8 +199,21 @@
         "Backtests prove no future-information leakage."
       ],
       "verification": ["npm run test:external-features"],
-      "evidence": [],
-      "commits": []
+      "evidence": [
+        "Tenant-scoped feature definitions and temporally versioned values support promotion, price, holiday, stockout, and generic feature roles.",
+        "Authenticated import and as-of read APIs derive ownership from the session and reject cross-company dataset-source IDs.",
+        "Every backtest fold filters values by availability at its forecast origin; the executable test proves a future-known stockout is excluded while a planned promotion remains available.",
+        "Model fit and predict receive the same ordered feature schema and availability-aware feature context; statistical models ignore it safely and future ML adapters can consume it.",
+        "Canonical evaluation diagnostics persist feature schema, cutoff, availability counts, and snapshot hashes.",
+        "npm run test:external-features",
+        "npm run test:optimization",
+        "npm run test:optimization-integration",
+        "npm run test:legacy-retirement",
+        "npm run init:db",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["c361c60"]
     },
     {
       "id": "PRD-010",
