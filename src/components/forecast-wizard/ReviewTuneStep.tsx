@@ -14,6 +14,7 @@ import { useForecastStore } from '@/store/forecastStore';
 import { ChartModal } from './ChartModal';
 import { ModelConfig } from '@/types/forecast';
 import { generateForecasts, storeForecast } from '@/services/forecastService';
+import { ModelDiagnosticsPanel } from './ModelDiagnosticsPanel';
 
 interface ReviewTuneStepProps {
   data: any[];
@@ -357,7 +358,7 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
 
     return (
       <Tabs defaultValue={bestResults[0]?.modelType || ""} className="w-full">
-        <TabsList className="grid w-full grid-cols-3">
+        <TabsList className="flex h-auto w-full flex-wrap justify-start">
           {bestResults.map((result, index) => (
             <TabsTrigger key={result.modelType || `model-${index}`} value={result.modelType || `model-${index}`}>
               {result.displayName || `Model ${index + 1}`}
@@ -368,13 +369,12 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
           <TabsContent key={result.modelType || `model-${index}`} value={result.modelType || `model-${index}`} className="mt-4">
             <Card>
               <CardContent className="p-6">
-                <div className="h-64 flex items-center justify-center bg-gray-50 rounded-lg">
-                  <div className="text-center text-gray-500">
-                    <BarChart3 className="h-8 w-8 mx-auto mb-2" />
-                    <p>Diagnostic charts coming soon</p>
-                    <p className="text-sm">Residuals, forecasts vs actuals, etc.</p>
-                  </div>
-                </div>
+                <ModelDiagnosticsPanel
+                  diagnostics={
+                    result.methods.find(method => method.bestResult?.isWinner)?.bestResult?.diagnostics
+                    || result.methods.find(method => method.bestResult)?.bestResult?.diagnostics
+                  }
+                />
               </CardContent>
             </Card>
           </TabsContent>
@@ -480,6 +480,21 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
         </CardHeader>
         <CardContent>
           {getModelPerformanceCards()}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <BarChart3 className="h-5 w-5 text-blue-600" />
+            Model Diagnostics
+          </CardTitle>
+          <CardDescription>
+            Final holdout residuals, bias, interval calibration, folds, and baseline comparison.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {getDiagnosticCharts()}
         </CardContent>
       </Card>
 

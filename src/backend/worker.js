@@ -10,6 +10,7 @@ import {
   applyCleaningSnapshot,
   canonicalizeTimeSeries
 } from './optimization/TimeSeriesCanonicalizer.js';
+import { createPersistedModelDiagnostics } from './optimization/ModelDiagnostics.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -414,6 +415,7 @@ export class OptimizationWorker {
       }
       evaluationSnapshot.metricWeights = successfulResults[0]?.metricWeights || {};
       evaluationSnapshot.objective = successfulResults[0]?.objective || {};
+      evaluationSnapshot.diagnostics = createPersistedModelDiagnostics(successfulResults);
       evaluationSnapshot.comparisonContextHash = crypto
         .createHash('sha256')
         .update(JSON.stringify({

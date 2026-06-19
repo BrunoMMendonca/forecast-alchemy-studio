@@ -31,6 +31,7 @@ for (const script of [
   'test:multi-division-import',
   'test:product-lifecycle-integration',
   'test:models',
+  'test:model-diagnostics',
   'test:optimization',
   'test:optimization-integration',
   'test:optimization-security',

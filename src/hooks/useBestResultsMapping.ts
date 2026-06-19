@@ -21,6 +21,7 @@ interface BestResult {
   predictions?: any[];
   compositeScore?: number;
   optimizationId?: string;
+  diagnostics?: any;
 }
 
 interface MethodResult {

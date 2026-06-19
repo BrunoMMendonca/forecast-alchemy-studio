@@ -12,6 +12,10 @@ import {
   selectComparableRows,
   selectOptimizationWinner
 } from '../optimization/OptimizationComparison.js';
+import {
+  attachBaselineComparisons,
+  getPersistedModelDiagnostics
+} from '../optimization/ModelDiagnostics.js';
 
 const router = express.Router();
 
@@ -159,21 +163,24 @@ router.get('/best-results-per-model', authenticateToken, async (req, res) => {
       ) || row.payload?.requestedModelId || row.payload?.modelTypes?.[0] || 'unknown';
       const parameters = Array.isArray(row.parameters) ? row.parameters : [];
       const scores = Array.isArray(row.scores) ? row.scores : [];
-      const allResults = scores.map((score, index) => ({
-        ...score,
-        parameters: parameters[index] || {},
-        jobId: row.job_id,
-        sku: row.sku_code,
-        datasetId: row.dataset_id,
-        cycleId: row.sop_cycle_id,
-        optimizationId: row.optimization_id,
-        createdAt: row.created_at,
-        completedAt: row.completed_at,
-        evaluationSnapshot: row.evaluation_snapshot || {}
-        ,
-        evaluationVersion: Number(row.evaluation_version || 0),
-        evaluationKind: row.evaluation_kind || 'legacy'
-      })).filter(item => item.success !== false);
+      const allResults = scores.map((score, index) => {
+        const scoreModelId = getCanonicalModelId(score.modelType) || score.modelType || publicModelId;
+        return {
+          ...score,
+          parameters: parameters[index] || {},
+          jobId: row.job_id,
+          sku: row.sku_code,
+          datasetId: row.dataset_id,
+          cycleId: row.sop_cycle_id,
+          optimizationId: row.optimization_id,
+          createdAt: row.created_at,
+          completedAt: row.completed_at,
+          evaluationSnapshot: row.evaluation_snapshot || {},
+          diagnostics: getPersistedModelDiagnostics(row.evaluation_snapshot, scoreModelId),
+          evaluationVersion: Number(row.evaluation_version || 0),
+          evaluationKind: row.evaluation_kind || 'legacy'
+        };
+      }).filter(item => item.success !== false);
       const finalWinners = allResults.filter(item => item.isParameterWinner);
       const bestResult = [...(finalWinners.length > 0 ? finalWinners : allResults)].sort(
         (a, b) => (b.compositeScore ?? b.accuracy ?? -Infinity)
@@ -241,6 +248,7 @@ router.get('/best-results-per-model', authenticateToken, async (req, res) => {
         }
       }
     }
+    const groupedModels = attachBaselineComparisons([...grouped.values()]);
 
     res.json({
       totalJobs: comparisonRows.length,
@@ -249,7 +257,7 @@ router.get('/best-results-per-model', authenticateToken, async (req, res) => {
       baselineImprovementThreshold,
       excludedContextMismatches: comparison.excludedContextMismatches,
       winner,
-      bestResultsPerModelMethod: [...grouped.values()],
+      bestResultsPerModelMethod: groupedModels,
       timestamp: new Date().toISOString()
     });
 

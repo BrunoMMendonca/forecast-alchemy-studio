@@ -141,6 +141,14 @@ try {
     completed.rows[0].evaluation_snapshot.evaluationPlans['linear-trend'].final.length,
     1
   );
+  const persistedDiagnostics =
+    completed.rows[0].evaluation_snapshot.diagnostics.models['linear-trend'];
+  assert.equal(persistedDiagnostics.available, true);
+  assert.equal(persistedDiagnostics.source, 'canonical_final_backtest');
+  assert.equal(persistedDiagnostics.folds.length, 1);
+  assert.equal(persistedDiagnostics.residuals.length, 3);
+  assert(Number.isFinite(persistedDiagnostics.metrics.bias));
+  assert(Number.isFinite(persistedDiagnostics.intervalCalibration.coverage));
   assert.equal(completed.rows[0].evaluation_snapshot.reproducibility.contractVersion, 1);
   assert.equal(
     completed.rows[0].evaluation_snapshot.reproducibility.artifactFormat,

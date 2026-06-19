@@ -166,7 +166,7 @@
       "id": "PRD-008",
       "priority": 8,
       "topic": "Model diagnostics UI",
-      "status": "pending",
+      "status": "in_progress",
       "acceptanceCriteria": [
         "Review UI displays residuals, bias, interval coverage, backtest folds, and baseline comparison.",
         "Diagnostics come from persisted canonical evaluation snapshots.",
