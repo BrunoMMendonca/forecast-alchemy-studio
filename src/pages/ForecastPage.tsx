@@ -51,6 +51,7 @@ const ForecastPage = () => {
     models,
     updateModel,
     activeCycle,
+    setActiveCycle,
   } = context;
 
   // State hooks
@@ -85,6 +86,7 @@ const ForecastPage = () => {
   }, [setAiError]);
 
   const handleConfirm = useCallback(async (result: CsvUploadResult, isExistingData: boolean = false) => {
+    setActiveCycle(null);
     if (setProcessedDataInfo) {
       setProcessedDataInfo({
         ...result,
@@ -94,7 +96,7 @@ const ForecastPage = () => {
     }
     setForecastResults([]);
     setCurrentStep(isExistingData ? 1 : 1);
-  }, [setProcessedDataInfo, setForecastResults, setCurrentStep]);
+  }, [setActiveCycle, setProcessedDataInfo, setForecastResults, setCurrentStep]);
 
   // Handle data cleaning - DO NOT update the canonical datasetId
   const handleDataCleaning = useCallback((data: any[], changedSKUs?: string[], datasetId?: number) => {

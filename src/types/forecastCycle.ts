@@ -3,6 +3,7 @@ export type ForecastCycleFrequency = 'weekly' | 'monthly' | 'quarterly' | 'yearl
 
 export interface ForecastCycle {
   id: number;
+  division_id: number;
   name: string;
   description?: string | null;
   start_date: string;

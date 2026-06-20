@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarDays, CheckCircle2, Copy, MinusCircle, Plus, TriangleAlert } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CalendarDays, CheckCircle2, Copy, Loader2, MinusCircle, Plus, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -63,29 +63,63 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
   const [name, setName] = useState('');
   const [inheritFromCycleId, setInheritFromCycleId] = useState<string>('none');
   const [saving, setSaving] = useState(false);
-
-  const loadCycles = useCallback(async () => {
-    const response = await fetch(`/api/sop-cycles?divisionId=${divisionId}`, {
-      headers: authHeaders(),
-    });
-    if (!response.ok) return;
-    const result = await response.json();
-    const nextCycles: ForecastCycle[] = result.cycles || [];
-    setCycles(nextCycles);
-    if (!activeCycle || !nextCycles.some(cycle => cycle.id === activeCycle.id)) {
-      const preferred = nextCycles.find(cycle => cycle.is_current) ||
-        nextCycles.find(cycle => ['draft', 'active'].includes(cycle.status)) ||
-        nextCycles[0] ||
-        null;
-      onCycleChange(preferred);
-    }
-    return nextCycles;
-  }, [activeCycle, divisionId, onCycleChange]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const activeCycleRef = useRef(activeCycle);
+  const requestSequenceRef = useRef(0);
 
   useEffect(() => {
+    activeCycleRef.current = activeCycle;
+  }, [activeCycle]);
+
+  const loadCycles = useCallback(async () => {
+    const requestSequence = ++requestSequenceRef.current;
+    setLoading(true);
+    setLoadError('');
+    try {
+      const response = await fetch(`/api/sop-cycles?divisionId=${divisionId}`, {
+        headers: authHeaders(),
+      });
+      if (!response.ok) throw new Error('Could not load forecast cycles.');
+      const result = await response.json();
+      if (requestSequence !== requestSequenceRef.current) return [];
+      const nextCycles: ForecastCycle[] = result.cycles || [];
+      setCycles(nextCycles);
+      const current = activeCycleRef.current;
+      if (
+        !current
+        || current.division_id !== divisionId
+        || !nextCycles.some(cycle => cycle.id === current.id)
+      ) {
+        const preferred = nextCycles.find(cycle => cycle.is_current) ||
+          nextCycles.find(cycle => ['draft', 'active'].includes(cycle.status)) ||
+          nextCycles[0] ||
+          null;
+        activeCycleRef.current = preferred;
+        onCycleChange(preferred);
+      }
+      return nextCycles;
+    } catch (error) {
+      if (requestSequence !== requestSequenceRef.current) return [];
+      setCycles([]);
+      setLoadError(error instanceof Error ? error.message : 'Could not load forecast cycles.');
+      onCycleChange(null);
+      return [];
+    } finally {
+      if (requestSequence === requestSequenceRef.current) setLoading(false);
+    }
+  }, [divisionId, onCycleChange]);
+
+  useEffect(() => {
+    requestSequenceRef.current += 1;
+    setCycles([]);
+    activeCycleRef.current = null;
     onCycleChange(null);
-    loadCycles();
-  }, [divisionId]);
+    void loadCycles();
+    return () => {
+      requestSequenceRef.current += 1;
+    };
+  }, [divisionId, loadCycles, onCycleChange]);
 
   const createCycle = async () => {
     setSaving(true);
@@ -121,7 +155,20 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
         <CalendarDays className="h-5 w-5 text-blue-700" />
         <div>
           <div className="text-xs font-medium uppercase tracking-wide text-blue-700">Forecast cycle</div>
-          {cycles.length > 0 ? (
+          {loading ? (
+            <div className="mt-1 flex h-9 items-center gap-2 text-sm text-blue-900">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading cycles for this division…
+            </div>
+          ) : loadError ? (
+            <div className="mt-1 flex items-center gap-2 text-sm text-red-700">
+              <span>{loadError}</span>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void loadCycles()}>
+                <RefreshCw className="mr-1 h-3 w-3" />
+                Retry
+              </Button>
+            </div>
+          ) : cycles.length > 0 ? (
             <Select
               value={activeCycle?.id ? String(activeCycle.id) : undefined}
               onValueChange={value => onCycleChange(cycles.find(cycle => cycle.id === Number(value)) || null)}

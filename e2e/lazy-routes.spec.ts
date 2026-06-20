@@ -14,5 +14,5 @@ test('shows a recoverable route error when a lazy chunk fails', async ({ page })
   await page.route('**/src/pages/OnboardingPage.tsx*', route => route.abort());
   await page.goto('/onboarding');
   await expect(page.getByTestId('route-load-error')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reload app' })).toBeVisible();
 });

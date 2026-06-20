@@ -32,6 +32,7 @@ router.get('/', authenticateToken, async (req, res) => {
     const result = await pgPool.query(
       `SELECT
          sc.id,
+         sc.division_id,
          sc.name,
          sc.description,
          sc.start_date,

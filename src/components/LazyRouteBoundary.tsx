@@ -24,6 +24,16 @@ class RouteErrorBoundary extends React.Component<React.PropsWithChildren, State>
     return { error };
   }
 
+  componentDidCatch(error: Error) {
+    const chunkFailure = /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError/i
+      .test(error.message || '');
+    const recoveryKey = 'lazy-route-recovery-attempted';
+    if (chunkFailure && sessionStorage.getItem(recoveryKey) !== 'true') {
+      sessionStorage.setItem(recoveryKey, 'true');
+      window.location.reload();
+    }
+  }
+
   render() {
     if (!this.state.error) return this.props.children;
     return (
@@ -34,10 +44,13 @@ class RouteErrorBoundary extends React.Component<React.PropsWithChildren, State>
         <section className="w-full max-w-lg rounded-xl border bg-white p-8 shadow-sm">
           <h1 className="text-xl font-semibold">This screen could not be loaded</h1>
           <p className="mt-2 text-sm text-slate-600">
-            Check your connection and retry the route download.
+            The application screen changed while it was loading. Reload to fetch the latest version.
           </p>
-          <Button className="mt-5" onClick={() => window.location.reload()}>
-            Retry
+          <Button className="mt-5" onClick={() => {
+            sessionStorage.removeItem('lazy-route-recovery-attempted');
+            window.location.reload();
+          }}>
+            Reload app
           </Button>
         </section>
       </main>

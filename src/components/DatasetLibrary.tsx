@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CsvImportWizard, CsvUploadResult } from '@/components/CsvImportWizard';
 import { useExistingDataDetection } from '@/hooks/useExistingDataDetection';
+import { toast } from 'sonner';
 import {
   DATASET_UPLOAD_STYLES,
   DIVISION_UPLOAD_STYLES,
@@ -56,6 +57,7 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
   const [divisionUploadStyle, setDivisionUploadStyle] = useState<DatasetUploadStyle>('combined');
   const [uploadStyle, setUploadStyle] = useState<DatasetUploadStyle>('combined');
   const [scopeOptionsLoading, setScopeOptionsLoading] = useState(false);
+  const [openingDatasetId, setOpeningDatasetId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!showUpload) return;
@@ -109,10 +111,18 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
   };
 
   const openDataset = async (dataset: (typeof datasets)[number]) => {
-    const result = await loadLatestCleanedData(dataset);
-    if (!result) return;
-    setLastLoadedDataset(dataset);
-    await onOpenDataset(result);
+    setOpeningDatasetId(dataset.id);
+    try {
+      const result = await loadLatestCleanedData(dataset);
+      if (!result) {
+        toast.error(`Could not open ${dataset.name}. Please retry.`);
+        return;
+      }
+      setLastLoadedDataset(dataset);
+      await onOpenDataset(result);
+    } finally {
+      setOpeningDatasetId(null);
+    }
   };
 
   const saveRename = async () => {
@@ -212,8 +222,15 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
                   <Badge variant={dataset.resultsStale ? 'destructive' : 'secondary'}>
                     {dataset.resultsStale ? 'Needs optimization' : dataset.workspaceStatus || 'Imported'}
                   </Badge>
-                  <Button onClick={() => openDataset(dataset)}>
-                    {Number(dataset.id) === activeDatasetId ? 'Continue workspace' : 'Open workspace'}
+                  <Button
+                    onClick={() => openDataset(dataset)}
+                    disabled={openingDatasetId !== null}
+                  >
+                    {openingDatasetId === dataset.id
+                      ? 'Opening…'
+                      : Number(dataset.id) === activeDatasetId
+                        ? 'Continue workspace'
+                        : 'Open workspace'}
                   </Button>
                 </div>
               </CardContent>
