@@ -38,6 +38,7 @@ import { ErrorHandler } from './CsvImportWizard/ErrorHandler';
 import { Dialog, DialogContent, DialogTitle, DialogFooter, DialogHeader } from '@/components/ui/dialog';
 import { useExistingDataDetection } from '@/hooks/useExistingDataDetection';
 import { useSetupWizardStore } from '../store/setupWizardStoreRefactored';
+import { applyConfiguredProductIdentifierRoles } from './SetupWizard/setupCsvDiscovery';
 import { getDivisionUploadStyle } from '@/config/datasetUploadStyle';
 
 /*
@@ -226,6 +227,16 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
   );
   const configuredLifecycleColumn = String(
     setupWizardStore.orgStructure.lifecycleField?.datasetColumn || 'Lifecycle Phase'
+  ).trim().toLowerCase();
+  const configuredSkuCodeColumn = String(
+    setupWizardStore.orgStructure.productIdentifiers?.skuCodeColumn
+      || setupWizardStore.orgStructure.setupCsvMappings?.skuCodeColumn
+      || 'Material Code'
+  ).trim().toLowerCase();
+  const configuredSkuDescriptionColumn = String(
+    setupWizardStore.orgStructure.productIdentifiers?.skuDescriptionColumn
+      ?? setupWizardStore.orgStructure.setupCsvMappings?.skuDescriptionColumn
+      ?? 'Description'
   ).trim().toLowerCase();
   const canonicalizeLifecycleValue = useCallback((rawValue: unknown) => {
     const value = String(rawValue ?? '').trim();
@@ -653,14 +664,21 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
       setTransposed(result.transposed);
       
       // Post-process backend roles to convert unavailable special roles to aggregatable fields
-      const processedRoles = result.columnRoles.map((role, index) => {
+      const preferredIdentifierRoles = applyConfiguredProductIdentifierRoles({
+        headers: result.headers,
+        roles: result.columnRoles,
+        skuCodeColumn: configuredSkuCodeColumn,
+        skuDescriptionColumn: configuredSkuDescriptionColumn,
+      });
+      const processedRoles = preferredIdentifierRoles.map((role, index) => {
         const specialRoles = ['Division', 'Cluster', 'Lifecycle Phase', 'Material Code', 'Description', 'Date', 'Ignore'];
+        const normalizedHeader = String(result.headers[index] || '').trim().toLowerCase();
         const configuredRole = configuredAggregatableFieldByColumn.get(
-          String(result.headers[index] || '').trim().toLowerCase()
+          normalizedHeader
         );
         if (
           setupWizardStore.orgStructure.enableLifecycleTracking
-          && String(result.headers[index] || '').trim().toLowerCase() === configuredLifecycleColumn
+          && normalizedHeader === configuredLifecycleColumn
           && !['Material Code', 'Description', 'Date', 'Ignore'].includes(role)
         ) {
           return 'Lifecycle Phase';

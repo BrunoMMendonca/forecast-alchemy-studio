@@ -616,6 +616,14 @@ router.post('/finalize', authenticateToken, async (req, res) => {
           && orgStructure.divisionCsvType === 'withoutDivisionColumn'
           ? 'separate'
           : 'combined'),
+      productIdentifiers: {
+        skuCodeColumn: orgStructure.productIdentifiers?.skuCodeColumn
+          || orgStructure.setupCsvMappings?.skuCodeColumn
+          || 'Material Code',
+        skuDescriptionColumn: orgStructure.productIdentifiers?.skuDescriptionColumn
+          ?? orgStructure.setupCsvMappings?.skuDescriptionColumn
+          ?? 'Description',
+      },
       aggregatableFields,
       // Transitional compatibility for clients that still expect one Brand column.
       brandField: aggregatableFields.find(

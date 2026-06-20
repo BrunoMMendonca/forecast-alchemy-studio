@@ -193,6 +193,10 @@ test('discovers setup structure from one CSV while preserving manual configurati
   await page.getByRole('button', { name: 'Unhide dates' }).click();
   await expect(page.getByRole('checkbox', { name: '2025-01-01' })).toBeVisible();
   await page.getByRole('button', { name: 'Hide dates' }).click();
+  await expect(page.getByRole('combobox', { name: 'SKU code column' }))
+    .toHaveText(/Material Code/);
+  await expect(page.getByRole('combobox', { name: 'SKU name or description column' }))
+    .toHaveText(/Description/);
   await page.getByRole('checkbox', { name: 'Color' }).check();
   await expect(page.getByLabel('Aggregatable field 2 name')).toHaveValue('Color');
   await page.getByRole('switch', { name: 'Product lifecycle tracking' }).click();
@@ -261,7 +265,15 @@ test('discovers setup structure from one CSV while preserving manual configurati
              AND mapping ->> 'value' = 'Launch'
              AND mapping ->> 'phase' = 'launch'
              AND mapping ->> 'discoverySource' = 'setup-csv-lifecycle'
-         ) AS persisted_lifecycle_value`,
+         ) AS persisted_lifecycle_value,
+         EXISTS (
+           SELECT 1
+           FROM company_settings
+           WHERE company_id = $1
+             AND key = 'organization_structure'
+             AND value -> 'productIdentifiers' ->> 'skuCodeColumn' = 'Material Code'
+             AND value -> 'productIdentifiers' ->> 'skuDescriptionColumn' = 'Description'
+         ) AS persisted_product_identifiers`,
       [fixture.companyId]
     );
     return persisted.rows[0];
@@ -274,5 +286,6 @@ test('discovers setup structure from one CSV while preserving manual configurati
     persisted_color: true,
     persisted_lifecycle: true,
     persisted_lifecycle_value: true,
+    persisted_product_identifiers: true,
   });
 });

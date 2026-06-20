@@ -369,6 +369,10 @@ router.get('/organization-structure-config', authenticateToken, async (req, res)
       lifecycleMappings: [],
       divisionUploadStyle: 'combined',
       salesZoneUploadStyle: 'combined',
+      productIdentifiers: {
+        skuCodeColumn: 'Material Code',
+        skuDescriptionColumn: 'Description',
+      },
       aggregatableFields: [
         { id: 'brand', name: 'Brand', datasetColumn: 'Brand' },
       ],

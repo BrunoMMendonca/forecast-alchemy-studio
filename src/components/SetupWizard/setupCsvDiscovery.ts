@@ -261,3 +261,29 @@ export const mergeDiscoveredLifecycleMappings = (
 
   return [...retained, ...discovered];
 };
+
+export const applyConfiguredProductIdentifierRoles = ({
+  headers,
+  roles,
+  skuCodeColumn,
+  skuDescriptionColumn,
+}: {
+  headers: string[];
+  roles: string[];
+  skuCodeColumn?: string;
+  skuDescriptionColumn?: string;
+}) => {
+  const normalize = (value: string | undefined) => String(value || '').trim().toLowerCase();
+  const codeIndex = headers.findIndex(header => normalize(header) === normalize(skuCodeColumn));
+  const descriptionIndex = skuDescriptionColumn
+    ? headers.findIndex(header => normalize(header) === normalize(skuDescriptionColumn))
+    : -1;
+
+  return roles.map((role, index) => {
+    if (index === codeIndex) return 'Material Code';
+    if (index === descriptionIndex) return 'Description';
+    if (role === 'Material Code' && codeIndex >= 0) return 'Ignore';
+    if (role === 'Description' && descriptionIndex >= 0) return 'Ignore';
+    return role;
+  });
+};

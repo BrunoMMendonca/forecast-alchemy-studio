@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  applyConfiguredProductIdentifierRoles,
   getDiscoveryHeaderVisibility,
   isLikelyDateHeader,
   mergeDiscoveredLifecycleMappings,
@@ -96,6 +97,25 @@ assert.deepEqual(
 assert.deepEqual(
   mergeDiscoveredLifecycleMappings(lifecycleCsv, 'Missing', refreshedMappings),
   [{ id: 'manual', value: 'Seasonal', phase: 'stable', isCustom: true }]
+);
+
+assert.deepEqual(
+  applyConfiguredProductIdentifierRoles({
+    headers: ['SKU', 'Product Code', 'Name', 'Description', '2025-01-01'],
+    roles: ['Material Code', 'Product Code', 'Description', 'Description', 'Date'],
+    skuCodeColumn: 'Product Code',
+    skuDescriptionColumn: 'Name',
+  }),
+  ['Ignore', 'Material Code', 'Description', 'Ignore', 'Date']
+);
+assert.deepEqual(
+  applyConfiguredProductIdentifierRoles({
+    headers: ['Code', 'Name'],
+    roles: ['Code', 'Description'],
+    skuCodeColumn: 'Code',
+    skuDescriptionColumn: '',
+  }),
+  ['Material Code', 'Description']
 );
 
 console.log('Setup CSV discovery checks passed.');

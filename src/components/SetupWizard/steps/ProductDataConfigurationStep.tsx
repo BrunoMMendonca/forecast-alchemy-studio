@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Database, Package, Plus, Sigma, Trash2 } from 'lucide-react';
+import { BadgeCheck, Database, Package, Plus, Sigma, Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card';
 import { Input } from '../../ui/input';
@@ -78,6 +78,30 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
     discoveryCsv?.headers || [],
     showDateColumns
   );
+  const skuCodeColumn = String(
+    orgStructure.productIdentifiers?.skuCodeColumn
+      || orgStructure.setupCsvMappings?.skuCodeColumn
+      || ''
+  );
+  const skuDescriptionColumn = String(
+    orgStructure.productIdentifiers?.skuDescriptionColumn
+      ?? orgStructure.setupCsvMappings?.skuDescriptionColumn
+      ?? ''
+  );
+  const updateProductIdentifiers = (
+    skuCode: string,
+    skuDescription: string
+  ) => setOrgStructure({
+    productIdentifiers: {
+      skuCodeColumn: skuCode,
+      skuDescriptionColumn: skuDescription,
+    },
+    setupCsvMappings: {
+      ...(orgStructure.setupCsvMappings || {}),
+      skuCodeColumn: skuCode,
+      skuDescriptionColumn: skuDescription,
+    },
+  });
   const toggleDiscoveryColumn = (column: string, checked: boolean) => {
     const nextColumns = checked
       ? [...new Set([...selectedDiscoveryColumns, column])]
@@ -138,6 +162,28 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
   ]);
 
   useEffect(() => {
+    if (!discoveryCsv) return;
+    const currentCode = discoveryCsv.headers.includes(skuCodeColumn) ? skuCodeColumn : '';
+    const currentDescription = discoveryCsv.headers.includes(skuDescriptionColumn)
+      ? skuDescriptionColumn
+      : '';
+    const suggestedCode = currentCode || suggestColumn(discoveryCsv.headers, [
+      'material code', 'sku code', 'sku', 'product code', 'item code',
+      'material number', 'product id', 'item id', 'código material',
+    ]);
+    const suggestedDescription = currentDescription || suggestColumn(discoveryCsv.headers, [
+      'description', 'sku name', 'product name', 'material description',
+      'item name', 'material name', 'nome', 'descrição',
+    ]);
+    if (
+      suggestedCode !== skuCodeColumn
+      || suggestedDescription !== skuDescriptionColumn
+    ) {
+      updateProductIdentifiers(suggestedCode, suggestedDescription);
+    }
+  }, [discoveryCsv, skuCodeColumn, skuDescriptionColumn]);
+
+  useEffect(() => {
     if (!discoveryCsv || !orgStructure.enableLifecycleTracking) return;
     const lifecycleColumn = orgStructure.lifecycleField?.datasetColumn || '';
     const currentMappings = Array.isArray(orgStructure.lifecycleMappings)
@@ -178,15 +224,26 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
           description="Select columns such as Brand, Subbrand, Category, or Color. They become aggregatable fields immediately and remain editable below."
         >
           <div className="grid gap-2 sm:grid-cols-2">
-            {productHeaderVisibility.visibleHeaders.map(header => (
+            {productHeaderVisibility.visibleHeaders.map(header => {
+              const identifierRole = header === skuCodeColumn
+                ? 'SKU code'
+                : header === skuDescriptionColumn
+                  ? 'SKU description'
+                  : '';
+              return (
               <Label key={header} className="flex items-center gap-2 rounded border bg-white p-3">
                 <Checkbox
                   checked={selectedDiscoveryColumns.includes(header)}
+                  disabled={Boolean(identifierRole)}
                   onCheckedChange={value => toggleDiscoveryColumn(header, value === true)}
                 />
-                {header}
+                <span className="min-w-0 flex-1 truncate">{header}</span>
+                {identifierRole && (
+                  <span className="text-xs font-normal text-blue-600">{identifierRole}</span>
+                )}
               </Label>
-            ))}
+              );
+            })}
           </div>
           <DateColumnVisibilityToggle
             dateColumnCount={productHeaderVisibility.dateHeaders.length}
@@ -194,6 +251,98 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
             onShowDateColumnsChange={setShowDateColumns}
           />
         </SetupCsvDiscoveryPanel>
+
+        <div className="space-y-4 rounded-lg border border-blue-200 bg-blue-50/50 p-4">
+          <div className="flex items-start gap-3">
+            <BadgeCheck className="mt-0.5 h-5 w-5 text-blue-600" />
+            <div>
+              <Label className="text-base font-medium">Core product identifiers</Label>
+              <p className="mt-1 text-xs text-gray-600">
+                These identify each SKU across imports. We detected likely columns from your
+                CSV; confirm them once and future imports will reuse them.
+              </p>
+            </div>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="sku-code-column">
+                SKU code column <span className="text-red-600">*</span>
+              </Label>
+              {discoveryCsv ? (
+                <Select
+                  value={discoveryCsv.headers.includes(skuCodeColumn) ? skuCodeColumn : undefined}
+                  onValueChange={column => updateProductIdentifiers(column, skuDescriptionColumn)}
+                >
+                  <SelectTrigger id="sku-code-column">
+                    <SelectValue placeholder="Choose the unique SKU code" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {productHeaderVisibility.visibleHeaders
+                      .filter(header => header !== skuDescriptionColumn)
+                      .map(header => (
+                        <SelectItem key={header} value={header}>{header}</SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  id="sku-code-column"
+                  value={skuCodeColumn}
+                  onChange={event => updateProductIdentifiers(
+                    event.target.value,
+                    skuDescriptionColumn
+                  )}
+                  placeholder="Material Code"
+                />
+              )}
+              <p className="text-xs text-gray-500">
+                Required. This should be the stable code from your ERP, not the product name.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="sku-description-column">SKU name or description column</Label>
+              {discoveryCsv ? (
+                <Select
+                  value={skuDescriptionColumn || '__none__'}
+                  onValueChange={column => updateProductIdentifiers(
+                    skuCodeColumn,
+                    column === '__none__' ? '' : column
+                  )}
+                >
+                  <SelectTrigger id="sku-description-column">
+                    <SelectValue placeholder="Choose a description column" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">No description column</SelectItem>
+                    {productHeaderVisibility.visibleHeaders
+                      .filter(header => header !== skuCodeColumn)
+                      .map(header => (
+                        <SelectItem key={header} value={header}>{header}</SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  id="sku-description-column"
+                  value={skuDescriptionColumn}
+                  onChange={event => updateProductIdentifiers(
+                    skuCodeColumn,
+                    event.target.value
+                  )}
+                  placeholder="Description (optional)"
+                />
+              )}
+              <p className="text-xs text-gray-500">
+                Recommended. Used in selectors, reviews, exports, and explanations.
+              </p>
+            </div>
+          </div>
+          {!skuCodeColumn && (
+            <p className="text-sm text-amber-700">
+              Choose the SKU code column before completing setup.
+            </p>
+          )}
+        </div>
         <div className="space-y-3">
           <Label className="text-base font-medium">Division upload style</Label>
           <label className="flex items-start gap-3 rounded-lg border p-4">

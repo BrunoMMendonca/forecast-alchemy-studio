@@ -184,6 +184,10 @@ interface SetupWizardState {
       sourceColumn?: string;
       discoverySource?: string;
     }>;
+    productIdentifiers?: {
+      skuCodeColumn: string;
+      skuDescriptionColumn: string;
+    };
     divisionUploadStyle?: 'combined' | 'separate';
     salesZoneUploadStyle?: 'combined' | 'separate';
     importLevel: 'company' | 'division' | null;
@@ -192,6 +196,8 @@ interface SetupWizardState {
     setupCsvMappings?: {
       divisionColumn?: string;
       salesZoneColumn?: string;
+      skuCodeColumn?: string;
+      skuDescriptionColumn?: string;
       aggregatableColumns?: string[];
       lifecycleColumn?: string;
     };
@@ -517,6 +523,10 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
       datasetColumn: 'Lifecycle Phase',
     },
     lifecycleMappings: [],
+    productIdentifiers: {
+      skuCodeColumn: 'Material Code',
+      skuDescriptionColumn: 'Description',
+    },
     divisionUploadStyle: 'combined',
     salesZoneUploadStyle: 'combined',
     importLevel: 'company',
