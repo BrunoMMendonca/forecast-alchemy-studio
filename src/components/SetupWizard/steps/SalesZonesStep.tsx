@@ -15,6 +15,8 @@ import {
 } from '../setupCsvDiscovery';
 import { toast } from 'sonner';
 import { DateColumnVisibilityToggle } from '../components/DateColumnVisibilityToggle';
+import { ColumnValuePreview } from '../components/ColumnValuePreview';
+import { AdvancedSettings } from '../components/AdvancedSettings';
 
 interface SalesZonesStepProps {
   salesZones: any[];
@@ -148,8 +150,17 @@ export const SalesZonesStep: React.FC<SalesZonesStepProps> = ({
                 showDateColumns={showDateColumns}
                 onShowDateColumnsChange={setShowDateColumns}
               />
+              <ColumnValuePreview
+                csv={discoveryCsv}
+                column={selectedZoneColumn}
+                label="Sales zones we found"
+              />
             </div>
           </SetupCsvDiscoveryPanel>
+          <AdvancedSettings
+            title="Add a sales zone manually"
+            description="Use this when a zone is missing from the sample CSV or you are configuring setup without a file."
+          >
           <div className="grid gap-3 md:grid-cols-[1fr_120px_1fr_auto]">
             <div className="space-y-2">
               <Label>Sales zone name</Label>
@@ -168,6 +179,7 @@ export const SalesZonesStep: React.FC<SalesZonesStepProps> = ({
               Add
             </Button>
           </div>
+          </AdvancedSettings>
 
           <div className="space-y-2">
             {salesZones.map((zone, index) => (

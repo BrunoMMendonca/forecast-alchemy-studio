@@ -164,13 +164,13 @@ test('discovers setup structure from one CSV while preserving manual configurati
   });
   const divisionDiscovery = page.getByText('Discover divisions from your CSV').locator('..').locator('..');
   await divisionDiscovery.locator('input[type="file"]').setInputFiles(setupDiscoveryPath);
-  await expect(page.getByText('Snacks', { exact: true })).toBeVisible();
-  await expect(page.getByText('Beverages', { exact: true })).toBeVisible();
+  await expect(page.getByRole('paragraph').filter({ hasText: /^Snacks$/ })).toBeVisible();
+  await expect(page.getByRole('paragraph').filter({ hasText: /^Beverages$/ })).toBeVisible();
 
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByRole('heading', { name: 'Sales zones', level: 3 })).toBeVisible();
-  await expect(page.getByText('Spain', { exact: true })).toBeVisible();
-  await expect(page.getByText('Portugal', { exact: true })).toBeVisible();
+  await expect(page.locator('.font-medium').filter({ hasText: /^Spain$/ })).toBeVisible();
+  await expect(page.locator('.font-medium').filter({ hasText: /^Portugal$/ })).toBeVisible();
 
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByRole('heading', {
@@ -288,4 +288,22 @@ test('discovers setup structure from one CSV while preserving manual configurati
     persisted_lifecycle_value: true,
     persisted_product_identifiers: true,
   });
+});
+
+test('shows setup health and requires an explicit final review', async ({ page }) => {
+  await page.addInitScript(token => {
+    localStorage.setItem('sessionToken', token);
+    sessionStorage.setItem('setupWizardReloaded', 'true');
+  }, fixture.token);
+
+  await page.goto('/setup?step=6');
+  await expect(page.getByRole('heading', { name: 'Review your organization setup' }))
+    .toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('region', { name: 'Setup health' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Finish setup' })).toBeVisible();
+  await expect(page.getByText('Setup successfully completed')).toHaveCount(0);
+
+  await page.getByRole('button', { name: /ready$/ }).click();
+  await expect(page.getByRole('complementary').locator('h2').filter({ hasText: 'Setup health' }))
+    .toBeVisible();
 });

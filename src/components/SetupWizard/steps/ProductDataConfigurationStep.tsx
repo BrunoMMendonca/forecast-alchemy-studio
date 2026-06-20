@@ -24,6 +24,8 @@ import {
 } from '../setupCsvDiscovery';
 import { DateColumnVisibilityToggle } from '../components/DateColumnVisibilityToggle';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select';
+import { ColumnValuePreview } from '../components/ColumnValuePreview';
+import { AdvancedSettings } from '../components/AdvancedSettings';
 
 interface ProductDataConfigurationStepProps {
   orgStructure: any;
@@ -342,7 +344,24 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
               Choose the SKU code column before completing setup.
             </p>
           )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <ColumnValuePreview
+              csv={discoveryCsv}
+              column={skuCodeColumn}
+              label="Sample SKU codes"
+            />
+            <ColumnValuePreview
+              csv={discoveryCsv}
+              column={skuDescriptionColumn}
+              label="Sample SKU descriptions"
+            />
+          </div>
         </div>
+        <AdvancedSettings
+          title="Customize dataset upload conventions"
+          description="Most teams can keep the detected defaults. Change these only when divisions or sales zones arrive in separate files."
+        >
+        <div className="space-y-6">
         <div className="space-y-3">
           <Label className="text-base font-medium">Division upload style</Label>
           <label className="flex items-start gap-3 rounded-lg border p-4">
@@ -394,6 +413,8 @@ export const ProductDataConfigurationStep: React.FC<ProductDataConfigurationStep
             </label>
           ))}
         </div>
+        </div>
+        </AdvancedSettings>
 
         <div className="space-y-3">
           <div className="flex items-start justify-between gap-4">

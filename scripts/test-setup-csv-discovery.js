@@ -6,6 +6,7 @@ import {
   mergeDiscoveredLifecycleMappings,
   suggestLifecyclePhase,
 } from '../src/components/SetupWizard/setupCsvDiscovery.ts';
+import { buildSetupHealth } from '../src/components/SetupWizard/setupHealth.ts';
 
 for (const header of [
   '01/01/2022',
@@ -117,5 +118,23 @@ assert.deepEqual(
   }),
   ['Material Code', 'Description']
 );
+
+const health = buildSetupHealth({
+  companyForm: { name: 'Forecast Co' },
+  divisions: [{ name: 'Beverages', id: 1 }],
+  salesZones: [{ name: 'Portugal', divisionIds: [1] }],
+  orgStructure: {
+    productIdentifiers: {
+      skuCodeColumn: 'Material Code',
+      skuDescriptionColumn: '',
+    },
+    enableLifecycleTracking: false,
+  },
+  cadenceConfigs: [],
+});
+assert.equal(health.find(item => item.key === 'company')?.status, 'complete');
+assert.equal(health.find(item => item.key === 'assignments')?.status, 'complete');
+assert.equal(health.find(item => item.key === 'product-data')?.status, 'warning');
+assert.equal(health.find(item => item.key === 'cadence')?.status, 'warning');
 
 console.log('Setup CSV discovery checks passed.');

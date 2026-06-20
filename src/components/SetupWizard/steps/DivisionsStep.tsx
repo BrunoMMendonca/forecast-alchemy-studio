@@ -20,6 +20,8 @@ import {
 } from '../setupCsvDiscovery';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select';
 import { DateColumnVisibilityToggle } from '../components/DateColumnVisibilityToggle';
+import { ColumnValuePreview } from '../components/ColumnValuePreview';
+import { AdvancedSettings } from '../components/AdvancedSettings';
 
 interface DivisionsStepProps {
   orgStructure: any;
@@ -271,9 +273,19 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                 showDateColumns={showDateColumns}
                 onShowDateColumnsChange={setShowDateColumns}
               />
+              <ColumnValuePreview
+                csv={discoveryCsv}
+                column={selectedDivisionColumn}
+                label="Divisions we found"
+              />
             </div>
           </SetupCsvDiscoveryPanel>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <AdvancedSettings
+              title={editingDivision !== null ? 'Edit the selected division' : 'Add a division manually'}
+              description="Use manual controls when the sample CSV is incomplete or you need an additional planning scope."
+              defaultOpen={editingDivision !== null}
+            >
             <div className="space-y-4">
               {editingDivision !== null ? (
                 <div className="space-y-4">
@@ -420,6 +432,7 @@ export const DivisionsStep: React.FC<DivisionsStepProps> = ({
                 </>
               )}
             </div>
+            </AdvancedSettings>
             
             <div className="space-y-4">
               <h3 className="font-semibold text-gray-900 dark:text-gray-100">Divisions</h3>

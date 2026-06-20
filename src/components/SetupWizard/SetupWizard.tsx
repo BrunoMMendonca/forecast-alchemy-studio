@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
@@ -10,7 +10,7 @@ import { Badge } from '../ui/badge';
 import { Alert, AlertDescription } from '../ui/alert';
 import { Switch } from '../ui/switch';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
-import { CheckCircle, Building2, MapPin, Calendar, Upload, ArrowRight, ArrowLeft, Search, Info, Landmark, Trash2, Menu, X, FileText } from 'lucide-react';
+import { AlertTriangle, CheckCircle, CheckCircle2, Building2, MapPin, Calendar, Upload, ArrowRight, ArrowLeft, Search, Info, Landmark, Trash2, Menu, X, FileText, HeartPulse } from 'lucide-react';
 import { ApplicationTopBar } from '../ApplicationShell';
 import { toast } from 'sonner';
 import countries from 'i18n-iso-countries';
@@ -25,6 +25,8 @@ countries.registerLocale(enLocale);
 import { useSetupWizardStore } from '../../store/setupWizardStoreRefactored';
 import { CsvImportWizard } from '../CsvImportWizard';
 import type { SetupDiscoveryCsv } from './setupCsvDiscovery';
+import { buildSetupHealth, getStepHealthStatus } from './setupHealth';
+import { SetupHealthSummary } from './components/SetupHealthSummary';
 
 // Import state machine for navigation logic
 import { setupWizardStateMachine, SetupWizardState } from '../../state/SetupWizardStateMachine';
@@ -64,6 +66,7 @@ const SetupWizard: React.FC = () => {
   const [currencyOpen, setCurrencyOpen] = useState(false);
   const [showStepNavigation, setShowStepNavigation] = useState(false);
   const [showImportedCsvList, setShowImportedCsvList] = useState(false);
+  const [showSetupHealth, setShowSetupHealth] = useState(false);
   const [discoveryCsv, setDiscoveryCsv] = useState<SetupDiscoveryCsv | null>(null);
   const [unrestrictedAdmin, setUnrestrictedAdmin] = useState(false);
   const [setupUser, setSetupUser] = useState<any>(null);
@@ -430,6 +433,20 @@ const SetupWizard: React.FC = () => {
   };
 
   const steps = getSteps();
+  const setupHealth = useMemo(() => buildSetupHealth({
+    companyForm,
+    divisions: pendingDivisions,
+    salesZones: pendingClusters,
+    orgStructure,
+    cadenceConfigs: storeData.sopCycleConfigs,
+  }), [
+    companyForm,
+    orgStructure,
+    pendingClusters,
+    pendingDivisions,
+    storeData.sopCycleConfigs,
+  ]);
+  const healthReadyCount = setupHealth.filter(item => item.status === 'complete').length;
 
   // Use useCallback to prevent safeLoadAllData from being recreated on every render
   const memoizedSafeLoadAllData = useCallback(() => {
@@ -806,7 +823,13 @@ const SetupWizard: React.FC = () => {
     if (title === 'Division-Zone Assignments') {
       return pendingClusters.every(zone => Array.isArray(zone.divisionIds) && zone.divisionIds.length > 0);
     }
-    if (title === 'Product & Data Configuration' || title === 'Planning Cadence') return true;
+    if (title === 'Product & Data Configuration') {
+      return Boolean(
+        orgStructure.productIdentifiers?.skuCodeColumn
+        || orgStructure.setupCsvMappings?.skuCodeColumn
+      );
+    }
+    if (title === 'Planning Cadence') return true;
     // Update state machine context with current data
     setupWizardStateMachine.updateContext({
       currentState: getCurrentStateFromStepTitle(steps[currentStep]?.title),
@@ -846,6 +869,16 @@ const SetupWizard: React.FC = () => {
     
     const validationErrors = setupWizardStateMachine.getValidationErrors();
     const currentStepTitle = steps[currentStep]?.title;
+
+    if (
+      currentStepTitle === 'Product & Data Configuration'
+      && !(
+        orgStructure.productIdentifiers?.skuCodeColumn
+        || orgStructure.setupCsvMappings?.skuCodeColumn
+      )
+    ) {
+      return 'Choose the CSV column containing the stable SKU code.';
+    }
     
     // Return the first error message for the current step
     if (currentStepTitle === 'Divisions' && validationErrors.divisions?.length > 0) {
@@ -1023,8 +1056,13 @@ const SetupWizard: React.FC = () => {
         return (
           <SetupCompleteStep
             company={company}
+            companyForm={companyForm}
             pendingDivisions={pendingDivisions}
             pendingClusters={pendingClusters}
+            orgStructure={orgStructure}
+            cadenceConfigs={storeData.sopCycleConfigs || []}
+            healthItems={setupHealth}
+            onEditStep={goToStep}
             handleCompleteSetup={handleCompleteSetup}
             hasSetupCsv={Boolean(orgStructure.csvImportData)}
             importSetupCsv={safeImportSetupCsvData}
@@ -1182,6 +1220,16 @@ const SetupWizard: React.FC = () => {
                   {autosaveStatus === 'saving' ? 'Saving…' :
                    autosaveStatus === 'error' ? 'Autosave failed' : 'All changes saved'}
                 </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowSetupHealth(true)}
+                  className="h-8 gap-2"
+                >
+                  <HeartPulse className="h-4 w-4 text-blue-600" />
+                  {healthReadyCount}/{setupHealth.length} ready
+                </Button>
               </>
             }
           />
@@ -1300,19 +1348,26 @@ const SetupWizard: React.FC = () => {
                   
                   {/* Step Indicator Dots */}
                   <div className="flex items-center space-x-1.5">
-                    {steps.map((step, index) => (
+                    {steps.map((step, index) => {
+                      const healthStatus = index === steps.length - 1
+                        ? (setupHealth.some(item => item.status === 'incomplete') ? 'incomplete' : 'complete')
+                        : getStepHealthStatus(setupHealth, index);
+                      return (
                       <div
                         key={index}
                         className={`w-2.5 h-2.5 rounded-full transition-all duration-300 ${
                           index === currentStep
                             ? 'bg-blue-600 scale-125 shadow-md'
-                            : index < currentStep
+                            : healthStatus === 'complete'
                             ? 'bg-green-500 shadow-sm'
+                            : healthStatus === 'warning'
+                            ? 'bg-amber-400 shadow-sm'
                             : 'bg-gray-300 dark:bg-gray-600'
                         }`}
                         title={`${step.title} - ${step.description}`}
                       />
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -1349,7 +1404,11 @@ const SetupWizard: React.FC = () => {
                   {/* Steps List */}
                   <div className="flex-1 overflow-y-auto p-4">
                     <div className="space-y-2">
-                {steps.map((step, index) => (
+                {steps.map((step, index) => {
+                  const healthStatus = index === steps.length - 1
+                    ? (setupHealth.some(item => item.status === 'incomplete') ? 'incomplete' : 'complete')
+                    : getStepHealthStatus(setupHealth, index);
+                  return (
                   <button
                     key={index}
                           onClick={() => {
@@ -1377,8 +1436,10 @@ const SetupWizard: React.FC = () => {
                                 ? 'bg-green-500 text-white'
                                 : 'bg-gray-300 dark:bg-gray-600 text-gray-500'
                     }`}>
-                      {index < currentStep ? (
+                      {healthStatus === 'complete' ? (
                                 <CheckCircle className="w-3 h-3" />
+                      ) : healthStatus === 'warning' ? (
+                                <AlertTriangle className="w-3 h-3" />
                       ) : (
                         index + 1
                       )}
@@ -1392,10 +1453,24 @@ const SetupWizard: React.FC = () => {
                               <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                                 {step.description}
                               </div>
+                              <div className={`mt-1 text-[11px] ${
+                                healthStatus === 'complete'
+                                  ? 'text-green-600'
+                                  : healthStatus === 'warning'
+                                    ? 'text-amber-600'
+                                    : 'text-slate-500'
+                              }`}>
+                                {healthStatus === 'complete'
+                                  ? 'Ready'
+                                  : healthStatus === 'warning'
+                                    ? 'Optional recommendation'
+                                    : 'Needs attention'}
+                              </div>
                             </div>
                     </div>
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
                   
@@ -1412,6 +1487,23 @@ const SetupWizard: React.FC = () => {
         </header>
         
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
+          {currentStep !== getStepIndexByTitle('Setup Complete') && (
+            <div className="mx-auto mb-4 flex max-w-4xl items-center justify-between rounded-lg border bg-white px-4 py-3 text-sm shadow-sm">
+              <div className="flex items-center gap-2">
+                {getStepHealthStatus(setupHealth, currentStep) === 'complete'
+                  ? <CheckCircle2 className="h-4 w-4 text-green-600" />
+                  : <AlertTriangle className="h-4 w-4 text-amber-600" />}
+                <span>
+                  {getStepHealthStatus(setupHealth, currentStep) === 'complete'
+                    ? 'This section is ready. You can still change any value.'
+                    : 'Review the suggestions on this screen before continuing.'}
+                </span>
+              </div>
+              <Button type="button" variant="link" size="sm" onClick={() => setShowSetupHealth(true)}>
+                View setup health
+              </Button>
+            </div>
+          )}
           {renderStep()}
           
           {/* Navigation Buttons */}
@@ -1614,6 +1706,34 @@ const SetupWizard: React.FC = () => {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {showSetupHealth && (
+        <div className="fixed inset-0 z-50 overflow-hidden">
+          <div
+            className="absolute inset-0 bg-black/25"
+            onClick={() => setShowSetupHealth(false)}
+          />
+          <aside className="absolute right-0 top-0 h-full w-full max-w-md overflow-y-auto bg-slate-50 p-5 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-semibold">Setup health</h2>
+                <p className="text-sm text-slate-500">Your current saved configuration</p>
+              </div>
+              <Button variant="ghost" size="icon" onClick={() => setShowSetupHealth(false)}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <SetupHealthSummary
+              compact
+              items={setupHealth}
+              onEdit={stepIndex => {
+                goToStep(stepIndex);
+                setShowSetupHealth(false);
+              }}
+            />
+          </aside>
         </div>
       )}
     </div>

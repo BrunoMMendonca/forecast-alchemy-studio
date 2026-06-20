@@ -1,13 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../../ui/card';
 import { Button } from '../../ui/button';
 import { Badge } from '../../ui/badge';
-import { CheckCircle, ArrowRight, Loader2, RotateCcw } from 'lucide-react';
+import {
+  ArrowRight,
+  Building2,
+  CalendarClock,
+  CheckCircle,
+  Database,
+  Globe2,
+  Loader2,
+  RotateCcw,
+} from 'lucide-react';
+import { SetupHealthSummary } from '../components/SetupHealthSummary';
+import type { SetupHealthItem } from '../setupHealth';
 
 interface SetupCompleteStepProps {
   company: any;
+  companyForm: any;
   pendingDivisions: any[];
   pendingClusters: any[];
+  orgStructure: any;
+  cadenceConfigs: any[];
+  healthItems: SetupHealthItem[];
+  onEditStep: (stepIndex: number) => void;
   handleCompleteSetup: () => Promise<boolean>;
   hasSetupCsv?: boolean;
   importSetupCsv?: () => Promise<{ success: boolean; error?: string }>;
@@ -15,15 +31,27 @@ interface SetupCompleteStepProps {
 
 export const SetupCompleteStep: React.FC<SetupCompleteStepProps> = ({
   company,
+  companyForm,
   pendingDivisions,
   pendingClusters,
+  orgStructure,
+  cadenceConfigs,
+  healthItems,
+  onEditStep,
   handleCompleteSetup,
   hasSetupCsv = false,
   importSetupCsv,
 }) => {
-  const [status, setStatus] = useState<'saving' | 'success' | 'error'>('saving');
+  const [status, setStatus] = useState<'review' | 'saving' | 'success' | 'error'>('review');
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
+  const requiredReady = healthItems.every(item => item.status !== 'incomplete');
+  const skuCode = orgStructure.productIdentifiers?.skuCodeColumn
+    || orgStructure.setupCsvMappings?.skuCodeColumn
+    || 'Not selected';
+  const skuDescription = orgStructure.productIdentifiers?.skuDescriptionColumn
+    ?? orgStructure.setupCsvMappings?.skuDescriptionColumn
+    ?? '';
 
   const completeConfiguration = async () => {
     setStatus('saving');
@@ -31,13 +59,9 @@ export const SetupCompleteStep: React.FC<SetupCompleteStepProps> = ({
     setStatus(success ? 'success' : 'error');
   };
 
-  useEffect(() => {
-    completeConfiguration();
-  }, []);
-
   if (status === 'success') {
     return (
-      <div className="max-w-4xl mx-auto">
+      <div className="mx-auto max-w-4xl">
         <Card className="border-green-200 shadow-lg">
           <CardContent className="flex flex-col items-center gap-5 py-14 text-center">
             <div className="rounded-full bg-green-100 p-4">
@@ -46,7 +70,7 @@ export const SetupCompleteStep: React.FC<SetupCompleteStepProps> = ({
             <div>
               <h2 className="text-2xl font-semibold text-gray-900">Setup successfully completed</h2>
               <p className="mt-2 text-gray-600">
-                {company?.name || 'Your company'} is ready. You can now import datasets and create forecast cycles.
+                {company?.name || companyForm?.name || 'Your company'} is ready. You can now import datasets and create forecast cycles.
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
@@ -90,63 +114,102 @@ export const SetupCompleteStep: React.FC<SetupCompleteStepProps> = ({
   }
 
   return (
-    <div className="max-w-4xl mx-auto">
+    <div className="mx-auto max-w-5xl space-y-6">
       <Card className="border-0 shadow-lg">
         <CardHeader>
           <CardTitle className="flex items-center gap-3">
-            <CheckCircle className="h-6 w-6 text-green-600" />
-            Setup Complete
+            <CheckCircle className="h-6 w-6 text-blue-600" />
+            Review your organization setup
           </CardTitle>
-          <p className="text-gray-600 dark:text-gray-400">
-            Your organization is ready for forecasting
+          <p className="text-gray-600">
+            This is what Forecast Alchemy will use for future imports and planning cycles.
+            Review the detected configuration, edit anything that looks wrong, then finish setup.
           </p>
         </CardHeader>
         <CardContent className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="text-center p-4">
-              <Badge variant="secondary" className="mb-2">
-                {company?.name || 'Company'}
-              </Badge>
-              <p className="text-sm text-gray-600 dark:text-gray-400">
-                Company configured
-              </p>
-            </div>
-            <div className="text-center p-4">
-              <Badge variant="secondary" className="mb-2">
-                {pendingDivisions.length} Divisions
-              </Badge>
-              <p className="text-sm text-gray-600 dark:text-gray-400">
-                Business units configured
-              </p>
-            </div>
-            <div className="text-center p-4">
-              <Badge variant="secondary" className="mb-2">
-                {pendingClusters.length} Sales Zones
-              </Badge>
-              <p className="text-sm text-gray-600 dark:text-gray-400">
-                Markets configured
-              </p>
-            </div>
+          <SetupHealthSummary items={healthItems} onEdit={onEditStep} />
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <ReviewCard
+              icon={Building2}
+              title="Organization"
+              stepIndex={0}
+              onEdit={onEditStep}
+              rows={[
+                ['Company', companyForm?.name || company?.name || 'Not configured'],
+                ['Divisions', pendingDivisions.map(item => item.name).join(', ') || 'None'],
+              ]}
+            />
+            <ReviewCard
+              icon={Globe2}
+              title="Market coverage"
+              stepIndex={3}
+              onEdit={onEditStep}
+              rows={pendingClusters.map(zone => [
+                zone.name,
+                (zone.divisionNames || []).join(', ') || 'Not assigned',
+              ])}
+            />
+            <ReviewCard
+              icon={Database}
+              title="Product data"
+              stepIndex={4}
+              onEdit={onEditStep}
+              rows={[
+                ['SKU code', skuCode],
+                ['Description', skuDescription || 'Not provided'],
+                [
+                  'Attributes',
+                  (orgStructure.aggregatableFields || []).map((field: any) => field.name).join(', ') || 'None',
+                ],
+                [
+                  'Lifecycle',
+                  orgStructure.enableLifecycleTracking
+                    ? `${orgStructure.lifecycleMappings?.length || 0} values mapped`
+                    : 'Not tracked',
+                ],
+              ]}
+            />
+            <ReviewCard
+              icon={CalendarClock}
+              title="Planning cadence"
+              stepIndex={5}
+              onEdit={onEditStep}
+              rows={(cadenceConfigs || []).length > 0
+                ? cadenceConfigs.map(config => [
+                    config.divisionName || 'Company default',
+                    String(config.frequency || 'Monthly'),
+                  ])
+                : [['Company default', 'Monthly']]}
+            />
           </div>
-          
-          <div className="text-center space-y-4">
-            {status === 'saving' && (
-              <div className="flex items-center justify-center text-sm text-blue-700">
-                <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                Finishing organization setup…
-              </div>
+
+          {status === 'error' && (
+            <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              <span>Setup could not be completed. Your configuration is still saved as a draft.</span>
+              <Button variant="outline" size="sm" onClick={completeConfiguration}>
+                <RotateCcw className="mr-2 h-4 w-4" />
+                Try again
+              </Button>
+            </div>
+          )}
+
+          <div className="flex flex-col items-end gap-2 border-t pt-5">
+            <Button
+              size="lg"
+              disabled={!requiredReady || status === 'saving'}
+              onClick={completeConfiguration}
+            >
+              {status === 'saving' && <Loader2 className="mr-2 h-5 w-5 animate-spin" />}
+              Finish setup
+            </Button>
+            {!requiredReady && (
+              <p className="text-xs text-amber-700">
+                Resolve the “Needs attention” items above before finishing.
+              </p>
             )}
-            {status === 'error' && (
-              <div className="flex flex-col items-center gap-2 text-sm text-red-600">
-                <span>Setup could not be completed. Review the configuration and try again.</span>
-                <Button variant="outline" size="sm" onClick={completeConfiguration}>
-                  <RotateCcw className="mr-2 h-4 w-4" />
-                  Try again
-                </Button>
-              </div>
-            )}
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              You can always modify your organization structure later in the settings
+            <p className="text-xs text-gray-500">
+              All changes remain editable later from organization settings.
             </p>
           </div>
         </CardContent>
@@ -154,3 +217,31 @@ export const SetupCompleteStep: React.FC<SetupCompleteStepProps> = ({
     </div>
   );
 };
+
+const ReviewCard: React.FC<{
+  icon: React.ElementType;
+  title: string;
+  rows: string[][];
+  stepIndex: number;
+  onEdit: (stepIndex: number) => void;
+}> = ({ icon: Icon, title, rows, stepIndex, onEdit }) => (
+  <div className="rounded-lg border bg-white p-4">
+    <div className="mb-3 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <Icon className="h-4 w-4 text-blue-600" />
+        <h3 className="font-medium">{title}</h3>
+      </div>
+      <Button type="button" variant="link" size="sm" onClick={() => onEdit(stepIndex)}>
+        Edit
+      </Button>
+    </div>
+    <div className="space-y-2">
+      {rows.map(([label, value], index) => (
+        <div key={`${label}-${index}`} className="flex items-start justify-between gap-4 text-sm">
+          <span className="text-slate-500">{label}</span>
+          <span className="text-right font-medium text-slate-800">{value}</span>
+        </div>
+      ))}
+    </div>
+  </div>
+);

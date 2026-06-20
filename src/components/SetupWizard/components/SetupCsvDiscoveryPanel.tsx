@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { FileSpreadsheet, Loader2, Upload } from 'lucide-react';
+import { CheckCircle2, FileSpreadsheet, Loader2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import {
@@ -65,11 +65,15 @@ export const SetupCsvDiscoveryPanel: React.FC<SetupCsvDiscoveryPanelProps> = ({
         </Button>
       </div>
       {csv && (
-        <div className="rounded border bg-white p-3 text-sm">
-          <Label className="font-medium">{csv.fileName}</Label>
-          <p className="text-xs text-slate-500">
-            {csv.rows.length.toLocaleString()} sampled rows · {csv.headers.length} columns
-          </p>
+        <div className="flex items-center gap-3 rounded border border-green-200 bg-green-50 p-3 text-sm">
+          <CheckCircle2 className="h-5 w-5 shrink-0 text-green-600" />
+          <div>
+            <Label className="font-medium">We read {csv.fileName}</Label>
+            <p className="text-xs text-slate-600">
+              {csv.rows.length.toLocaleString()} sampled rows · {csv.headers.length} columns.
+              Confirm our suggestions below or choose another column.
+            </p>
+          </div>
         </div>
       )}
       {error && <p className="text-sm text-red-600">{error}</p>}
