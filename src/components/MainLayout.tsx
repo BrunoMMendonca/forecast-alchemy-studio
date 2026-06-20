@@ -21,7 +21,7 @@ const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
   let badge;
   if (summary.isOptimizing) {
     badge = (
-      <span className="flex items-center gap-1 text-xs text-blue-100 bg-blue-500 rounded-full px-3 py-1 animate-pulse transition ring-0 hover:ring-2 hover:ring-blue-300 cursor-pointer" onClick={onOpen}>
+      <span role="button" tabIndex={0} aria-label="Open optimization queue" className="flex items-center gap-1 text-xs text-blue-100 bg-blue-500 rounded-full px-3 py-1 animate-pulse transition ring-0 hover:ring-2 hover:ring-blue-300 cursor-pointer" onClick={onOpen} onKeyDown={event => event.key === 'Enter' && onOpen()}>
         <span className="w-2 h-2 bg-blue-200 rounded-full"></span>
         Active
       </span>
@@ -31,14 +31,14 @@ const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
     if (summary.total > 0 && summary.completed + summary.failed === totalProcessable) {
       if (summary.failed > 0) {
         badge = (
-          <span className="flex items-center gap-1 text-xs text-red-600 bg-red-100 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-red-300 cursor-pointer" onClick={onOpen}>
+          <span role="button" tabIndex={0} aria-label="Open optimization queue" className="flex items-center gap-1 text-xs text-red-600 bg-red-100 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-red-300 cursor-pointer" onClick={onOpen} onKeyDown={event => event.key === 'Enter' && onOpen()}>
             <span className="w-2 h-2 bg-red-400 rounded-full"></span>
             Failed
           </span>
         );
       } else {
         badge = (
-          <span className="flex items-center gap-1 text-xs text-green-700 bg-green-100 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-green-300 cursor-pointer" onClick={onOpen}>
+          <span role="button" tabIndex={0} aria-label="Open optimization queue" className="flex items-center gap-1 text-xs text-green-700 bg-green-100 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-green-300 cursor-pointer" onClick={onOpen} onKeyDown={event => event.key === 'Enter' && onOpen()}>
             <span className="w-2 h-2 bg-green-400 rounded-full"></span>
             Complete
           </span>
@@ -47,7 +47,7 @@ const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
     } else {
       // Idle state
       badge = (
-        <span className="flex items-center gap-1 text-xs text-gray-600 bg-gray-200 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-gray-400 cursor-pointer" onClick={onOpen}>
+        <span role="button" tabIndex={0} aria-label="Open optimization queue" className="flex items-center gap-1 text-xs text-gray-600 bg-gray-200 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-gray-400 cursor-pointer" onClick={onOpen} onKeyDown={event => event.key === 'Enter' && onOpen()}>
           <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
           Idle
         </span>

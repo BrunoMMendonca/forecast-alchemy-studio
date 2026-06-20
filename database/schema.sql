@@ -582,12 +582,14 @@ CREATE TABLE IF NOT EXISTS optimization_jobs (
     created_at TIMESTAMPTZ DEFAULT now(),
     updated_at TIMESTAMPTZ DEFAULT now(),
     started_at TIMESTAMPTZ,
-    completed_at TIMESTAMPTZ
+    completed_at TIMESTAMPTZ,
+    queue_dismissed_at TIMESTAMPTZ
 );
 
 ALTER TABLE optimization_jobs ADD COLUMN IF NOT EXISTS sop_cycle_id INTEGER REFERENCES sop_cycles(id) ON DELETE CASCADE;
 ALTER TABLE optimization_jobs ADD COLUMN IF NOT EXISTS sales_zone_id INTEGER REFERENCES sales_zones(id) ON DELETE RESTRICT;
 ALTER TABLE optimization_jobs ADD COLUMN IF NOT EXISTS cycle_zone_id INTEGER REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE;
+ALTER TABLE optimization_jobs ADD COLUMN IF NOT EXISTS queue_dismissed_at TIMESTAMPTZ;
 
 DO $$
 BEGIN
@@ -1131,6 +1133,9 @@ CREATE INDEX IF NOT EXISTS idx_optimization_jobs_batch ON optimization_jobs(batc
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_hash ON optimization_jobs(optimization_hash);
 CREATE INDEX IF NOT EXISTS idx_optimization_jobs_cycle_dataset
 ON optimization_jobs(sop_cycle_id, dataset_id);
+CREATE INDEX IF NOT EXISTS idx_optimization_jobs_visible_queue
+ON optimization_jobs(company_id, user_id, status, created_at DESC)
+WHERE queue_dismissed_at IS NULL;
 
 -- Optimization Results indexes
 CREATE INDEX IF NOT EXISTS idx_optimization_results_company ON optimization_results(company_id);

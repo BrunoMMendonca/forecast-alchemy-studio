@@ -63,6 +63,7 @@ router.get('/status', authenticateToken, async (req, res) => {
         COUNT(*) as count
       FROM optimization_jobs 
       WHERE user_id = $1 AND company_id = $2
+        AND queue_dismissed_at IS NULL
       GROUP BY status
     `, [userId, companyId]);
 
@@ -663,52 +664,165 @@ router.post('/', authenticateToken, async (req, res) => {
 });
 
 router.post('/clear-completed', authenticateToken, async (req, res) => {
+  const client = await pgPool.connect();
   try {
-    const params = [req.user.company_id, req.user.id];
-    let datasetFilter = '';
-    if (req.body.datasetId) {
-      params.push(req.body.datasetId);
-      datasetFilter = ` AND dataset_id = $${params.length}`;
-    }
-    if (req.body.cycleId) {
-      params.push(req.body.cycleId);
-      datasetFilter += ` AND sop_cycle_id = $${params.length}`;
-    }
-
-    const result = await pgPool.query(
-      `DELETE FROM optimization_jobs
-       WHERE company_id = $1 AND user_id = $2
-         AND status IN ('completed', 'failed', 'cancelled', 'skipped')
-         ${datasetFilter}`,
-      params
+    await client.query('BEGIN');
+    const targets = await client.query(
+      `SELECT job.id,
+              (
+                cycle.is_completed = TRUE
+                AND EXISTS (
+                  SELECT 1
+                  FROM forecast_zone_finalizations finalization
+                  WHERE finalization.company_id = job.company_id
+                    AND finalization.sop_cycle_id = job.sop_cycle_id
+                    AND finalization.cycle_zone_id = job.cycle_zone_id
+                )
+              ) AS is_protected
+       FROM optimization_jobs job
+       JOIN sop_cycles cycle ON cycle.id = job.sop_cycle_id
+       WHERE job.company_id = $1
+         AND job.user_id = $2
+         AND job.status IN ('completed', 'cancelled', 'skipped')
+         AND job.queue_dismissed_at IS NULL
+       FOR UPDATE OF job`,
+      [req.user.company_id, req.user.id]
     );
-    res.json({ success: true, deleted: result.rowCount });
+    const removableIds = targets.rows.filter(row => !row.is_protected).map(row => row.id);
+    const protectedIds = targets.rows.filter(row => row.is_protected).map(row => row.id);
+    let removed = 0;
+    let dismissed = 0;
+    if (removableIds.length > 0) {
+      await client.query(
+        `DELETE FROM forecasts
+         WHERE company_id = $1 AND job_id = ANY($2::int[])`,
+        [req.user.company_id, removableIds]
+      );
+      const result = await client.query(
+        `DELETE FROM optimization_jobs
+         WHERE company_id = $1 AND user_id = $2 AND id = ANY($3::int[])`,
+        [req.user.company_id, req.user.id, removableIds]
+      );
+      removed = result.rowCount;
+    }
+    if (protectedIds.length > 0) {
+      const result = await client.query(
+      `UPDATE optimization_jobs
+       SET queue_dismissed_at = CURRENT_TIMESTAMP,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE company_id = $1 AND user_id = $2 AND id = ANY($3::int[])`,
+        [req.user.company_id, req.user.id, protectedIds]
+      );
+      dismissed = result.rowCount;
+    }
+    await client.query('COMMIT');
+    res.json({ success: true, removed, dismissed });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to clear completed jobs' });
+    await client.query('ROLLBACK');
+    console.error('[jobs:clear-completed] Error:', error);
+    res.status(500).json({
+      error: 'Failed to clear completed jobs',
+      details: error.message,
+    });
+  } finally {
+    client.release();
   }
 });
 
 router.post('/reset', authenticateToken, async (req, res) => {
+  const client = await pgPool.connect();
   try {
-    const params = [req.user.company_id, req.user.id];
-    let datasetFilter = '';
-    if (req.body.datasetId) {
-      params.push(req.body.datasetId);
-      datasetFilter = ` AND dataset_id = $${params.length}`;
-    }
-    if (req.body.cycleId) {
-      params.push(req.body.cycleId);
-      datasetFilter += ` AND sop_cycle_id = $${params.length}`;
-    }
-
-    const result = await pgPool.query(
-      `DELETE FROM optimization_jobs
-       WHERE company_id = $1 AND user_id = $2 ${datasetFilter}`,
-      params
+    await client.query('BEGIN');
+    const activeJobs = await client.query(
+      `SELECT id
+       FROM optimization_jobs
+       WHERE company_id = $1
+         AND user_id = $2
+         AND status IN ('pending', 'running')
+         AND queue_dismissed_at IS NULL
+       FOR UPDATE`,
+      [req.user.company_id, req.user.id]
     );
-    res.json({ success: true, deleted: result.rowCount });
+    const activeJobIds = new Set(activeJobs.rows.map(row => row.id));
+    const cancelled = await client.query(
+      `UPDATE optimization_jobs
+       SET status = 'cancelled',
+           progress = 100,
+           completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
+           updated_at = CURRENT_TIMESTAMP
+       WHERE company_id = $1
+         AND user_id = $2
+         AND status IN ('pending', 'running')
+         AND queue_dismissed_at IS NULL`,
+      [req.user.company_id, req.user.id]
+    );
+    const targets = await client.query(
+      `SELECT job.id,
+              (
+                cycle.is_completed = TRUE
+                AND EXISTS (
+                  SELECT 1
+                  FROM forecast_zone_finalizations finalization
+                  WHERE finalization.company_id = job.company_id
+                    AND finalization.sop_cycle_id = job.sop_cycle_id
+                    AND finalization.cycle_zone_id = job.cycle_zone_id
+                )
+              ) AS is_protected
+       FROM optimization_jobs job
+       JOIN sop_cycles cycle ON cycle.id = job.sop_cycle_id
+       WHERE job.company_id = $1
+         AND job.user_id = $2
+         AND job.queue_dismissed_at IS NULL
+       FOR UPDATE OF job`,
+      [req.user.company_id, req.user.id]
+    );
+    const removableIds = targets.rows
+      .filter(row => !row.is_protected && !activeJobIds.has(row.id))
+      .map(row => row.id);
+    const protectedIds = targets.rows
+      .filter(row => row.is_protected || activeJobIds.has(row.id))
+      .map(row => row.id);
+    let removed = 0;
+    let dismissed = 0;
+    if (removableIds.length > 0) {
+      await client.query(
+        `DELETE FROM forecasts
+         WHERE company_id = $1 AND job_id = ANY($2::int[])`,
+        [req.user.company_id, removableIds]
+      );
+      const result = await client.query(
+        `DELETE FROM optimization_jobs
+         WHERE company_id = $1 AND user_id = $2 AND id = ANY($3::int[])`,
+        [req.user.company_id, req.user.id, removableIds]
+      );
+      removed = result.rowCount;
+    }
+    if (protectedIds.length > 0) {
+      const result = await client.query(
+      `UPDATE optimization_jobs
+       SET queue_dismissed_at = CURRENT_TIMESTAMP,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE company_id = $1 AND user_id = $2 AND id = ANY($3::int[])`,
+        [req.user.company_id, req.user.id, protectedIds]
+      );
+      dismissed = result.rowCount;
+    }
+    await client.query('COMMIT');
+    res.json({
+      success: true,
+      cancelled: cancelled.rowCount,
+      removed,
+      dismissed,
+    });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to reset jobs' });
+    await client.query('ROLLBACK');
+    console.error('[jobs:reset] Error:', error);
+    res.status(500).json({
+      error: 'Failed to reset jobs',
+      details: error.message,
+    });
+  } finally {
+    client.release();
   }
 });
 

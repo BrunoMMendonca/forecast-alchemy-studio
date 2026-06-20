@@ -62,6 +62,7 @@ router.get('/status', authenticateToken, async (req, res) => {
         oj.user_id
       FROM optimization_jobs oj
       WHERE oj.user_id = $1 AND oj.company_id = $2
+        AND oj.queue_dismissed_at IS NULL
       ORDER BY oj.created_at DESC
     `, [userId, companyId]);
 

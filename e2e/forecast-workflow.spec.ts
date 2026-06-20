@@ -149,6 +149,30 @@ test('upload through independent zone finalization', async ({ page }) => {
     );
     return result.rows[0].count;
   }).toBe(1);
+
+  await page.getByRole('button', { name: 'Open optimization queue' }).click();
+  const queue = page.getByRole('dialog').filter({
+    has: page.getByRole('heading', { name: 'Optimization Queue' }),
+  });
+  await expect(queue).toBeVisible();
+  const clearCompleted = queue.getByRole('button', { name: 'Clear Completed' });
+  if (await clearCompleted.isEnabled()) {
+    await clearCompleted.click();
+    await expect(queue.getByText('Completed (0)', { exact: true })).toBeVisible();
+    await expect(queue.getByText('Skipped (0)', { exact: true })).toBeVisible();
+  }
+  page.once('dialog', dialog => dialog.accept());
+  await queue.getByRole('button', { name: 'Reset All' }).click();
+  await expect(queue).toBeHidden();
+
+  await page.getByRole('button', { name: 'Open optimization queue' }).click();
+  const emptyQueue = page.getByRole('dialog').filter({
+    has: page.getByRole('heading', { name: 'Optimization Queue' }),
+  });
+  await expect(emptyQueue.getByText('Active (0)', { exact: true })).toBeVisible();
+  await expect(emptyQueue.getByText('Completed (0)', { exact: true })).toBeVisible();
+  await expect(emptyQueue.getByText('Skipped (0)', { exact: true })).toBeVisible();
+  await expect(emptyQueue.getByText('Failed (0)', { exact: true })).toBeVisible();
 });
 
 test('discovers setup structure from one CSV while preserving manual configuration', async ({ page }) => {

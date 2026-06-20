@@ -15,6 +15,7 @@
     "test:optimization": "node scripts/test-optimization.js",
     "test:optimization-integration": "node --import=dotenv/config scripts/test-optimization-integration.js",
     "test:optimization-security": "node --import=dotenv/config scripts/test-optimization-security.js",
+    "test:optimization-queue-cleanup": "node --import=dotenv/config scripts/test-optimization-queue-cleanup.js",
     "test:model-selections": "node --import=dotenv/config scripts/test-model-selections.js",
     "test:optimization-migration": "node --import=dotenv/config scripts/test-optimization-migration.js",
     "test:optimization-release": "node scripts/run-optimization-release.js",

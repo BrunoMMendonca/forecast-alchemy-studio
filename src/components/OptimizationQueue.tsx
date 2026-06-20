@@ -334,8 +334,6 @@ interface OptimizationQueueProps {
 export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
   isOpen,
   onOpenChange,
-  datasetId,
-  cycleId,
 }) => {
   const { toast } = useToast();
   const {
@@ -354,8 +352,11 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
 
   const [activeTab, setActiveTab] = useState('active');
   const [showSkippedInfo, setShowSkippedInfo] = useState(false);
+  const [clearingCompleted, setClearingCompleted] = useState(false);
+  const [resettingAll, setResettingAll] = useState(false);
 
   const handleClearCompleted = async () => {
+    setClearingCompleted(true);
     try {
       const sessionToken = localStorage.getItem('sessionToken');
       const response = await fetch('/api/jobs/clear-completed', { 
@@ -364,15 +365,17 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
           'Content-Type': 'application/json',
           ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
         },
-        body: JSON.stringify({ 
-          datasetId: datasetId 
-        })
+        body: JSON.stringify({})
       });
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to clear completed jobs.');
+        throw new Error(errorData.error || errorData.details || 'Failed to clear completed jobs.');
       }
-      toast({ title: 'Success', description: 'Cleared completed optimizations.' });
+      const result = await response.json();
+      toast({
+        title: 'Completed jobs cleared',
+        description: `${result.removed || 0} unfinished entries were removed and ${result.dismissed || 0} finalized entries were hidden.`,
+      });
       // Refresh the optimization status
       await fetchOptimizations();
     } catch (error) {
@@ -381,11 +384,14 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
         description: error instanceof Error ? error.message : 'Unknown error', 
         variant: 'destructive' 
       });
+    } finally {
+      setClearingCompleted(false);
     }
   };
 
   const handleResetAll = async () => {
     if (window.confirm('Are you sure you want to reset all optimizations? This action cannot be undone.')) {
+      setResettingAll(true);
       try {
         const sessionToken = localStorage.getItem('sessionToken');
         const response = await fetch('/api/jobs/reset', { 
@@ -394,15 +400,17 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
             'Content-Type': 'application/json',
             ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
           },
-          body: JSON.stringify({ 
-            datasetId: datasetId 
-          })
+          body: JSON.stringify({})
         });
         if (!response.ok) {
           const errorData = await response.json();
-          throw new Error(errorData.message || 'Failed to reset optimizations.');
+          throw new Error(errorData.error || errorData.details || 'Failed to reset optimizations.');
         }
-        toast({ title: 'Success', description: 'All optimizations have been reset.' });
+        const result = await response.json();
+        toast({
+          title: 'Optimization queue reset',
+          description: `${result.removed || 0} unfinished entries were removed, ${result.dismissed || 0} finalized entries were hidden, and ${result.cancelled || 0} active jobs were cancelled.`,
+        });
         // Refresh the optimization status
         await fetchOptimizations();
         // Close the dialog
@@ -413,6 +421,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
           description: error instanceof Error ? error.message : 'Unknown error', 
           variant: 'destructive' 
         });
+      } finally {
+        setResettingAll(false);
       }
     }
   };
@@ -653,18 +663,22 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                   <Button
                     variant="outline"
                     onClick={handleClearCompleted}
-                    disabled={completedOptimizations.length === 0}
+                    disabled={completedOptimizations.length === 0 || clearingCompleted || resettingAll}
                   >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Clear Completed
+                    {clearingCompleted
+                      ? <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      : <Trash2 className="h-4 w-4 mr-2" />}
+                    {clearingCompleted ? 'Clearing…' : 'Clear Completed'}
                   </Button>
                   <Button
                     variant="outline"
                     onClick={handleResetAll}
-                    disabled={skuGroups.length === 0}
+                    disabled={skuGroups.length === 0 || resettingAll || clearingCompleted}
                   >
-                    <Ban className="h-4 w-4 mr-2" />
-                    Reset All
+                    {resettingAll
+                      ? <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      : <Ban className="h-4 w-4 mr-2" />}
+                    {resettingAll ? 'Resetting…' : 'Reset All'}
                   </Button>
                 </div>
                 <Button onClick={() => onOpenChange(false)}>
