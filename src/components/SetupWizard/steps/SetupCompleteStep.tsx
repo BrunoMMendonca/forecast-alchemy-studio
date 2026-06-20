@@ -102,7 +102,7 @@ export const SetupCompleteStep: React.FC<SetupCompleteStepProps> = ({
                   window.location.href = '/forecast';
                 }}
               >
-                Continue without importing
+                {hasSetupCsv ? 'Import later and continue' : 'Go to forecast workspace'}
                 <ArrowRight className="ml-2 h-5 w-5" />
               </Button>
             </div>
