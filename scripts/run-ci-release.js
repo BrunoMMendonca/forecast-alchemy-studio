@@ -17,6 +17,7 @@ const commands = [
   ['npm', ['run', 'test:optimization-integration']],
   ['npm', ['run', 'test:optimization-security']],
   ['npm', ['run', 'test:model-selections']],
+  ['npm', ['run', 'test:forecast-review']],
   ['npm', ['run', 'test:optimization-migration']],
   ['npm', ['run', 'test:override-dialog']],
   ['npm', ['run', 'test:monitoring']],

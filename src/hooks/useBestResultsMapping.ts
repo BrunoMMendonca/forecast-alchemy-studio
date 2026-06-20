@@ -224,10 +224,6 @@ export function useBestResultsMapping(
       // Map best results to models (only for the selected SKU)
       setBestResults(filteredResults);
 
-      // Track last copied bestParams per SKU/model
-      const lastCopiedParamsRef = (window as any).__lastCopiedBestParamsRef = (window as any).__lastCopiedBestParamsRef || {};
-      // Map: datasetId|uuid|sku|modelId -> JSON string of last copied bestParams
-
       // Track optimization IDs to fetch forecasts
       const optimizationIds = new Set<string>();
 
@@ -236,9 +232,6 @@ export function useBestResultsMapping(
         const sku = modelResult.sku;
         const fp = modelResult.datasetId ? `dataset_${modelResult.datasetId}` : (datasetId ? `dataset_${datasetId}` : '');
         const uuid = modelResult.optimizationId || 'default';
-        let bestParams: any = undefined;
-        let bestMethod: ModelMethod | undefined = undefined;
-        
         // Collect optimization IDs for forecast fetching
         if (uuid && uuid !== 'default') {
           optimizationIds.add(uuid);
@@ -253,26 +246,8 @@ export function useBestResultsMapping(
               compositeScore: methodResult.bestResult.compositeScore,
               isWinner: false // will be set below
             });
-            if (!bestParams || method === 'ai') {
-              bestParams = methodResult.bestResult.parameters;
-              bestMethod = method;
-            }
           }
         });
-        // Auto-copy bestParams to manual if user hasn't tweaked manual and bestParams are new
-        if (bestParams) {
-          const modelUIState = useModelUIStore.getState().modelUIState;
-          const manualParams = modelUIState?.[fp]?.[uuid]?.[sku]?.[modelId]?.manual?.parameters;
-          const isManualUntouched = !manualParams || Object.keys(manualParams).length === 0;
-          const key = `${fp}|${uuid}|${sku}|${modelId}`;
-          const bestParamsStr = JSON.stringify(bestParams);
-          const lastCopied = lastCopiedParamsRef[key];
-          if (isManualUntouched && bestParamsStr !== lastCopied) {
-            setParameters(fp, uuid, sku, modelId, 'manual', { parameters: { ...bestParams } });
-            lastCopiedParamsRef[key] = bestParamsStr;
-            console.log('[useBestResultsMapping] Auto-copied best', bestMethod, 'params to manual for', { fp, uuid, sku, modelId });
-          }
-        }
       });
 
       // Fetch and store forecasts for completed optimizations

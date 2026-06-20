@@ -746,7 +746,7 @@ CREATE TABLE IF NOT EXISTS forecast_model_selections (
     sku_code TEXT NOT NULL,
     selected_model_id TEXT NOT NULL,
     selected_method TEXT NOT NULL
-        CHECK (selected_method IN ('grid', 'manual', 'random', 'bayesian')),
+        CHECK (selected_method IN ('grid', 'ai', 'manual', 'random', 'bayesian')),
     parameter_sets JSONB NOT NULL DEFAULT '{}'::jsonb,
     selected_parameters JSONB NOT NULL DEFAULT '{}'::jsonb,
     source_optimization_job_id INTEGER REFERENCES optimization_jobs(id) ON DELETE SET NULL,

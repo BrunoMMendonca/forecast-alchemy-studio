@@ -53,7 +53,7 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
     parameters: Record<string, unknown>,
     reason: string | null = manualReasonRef.current
   ) => {
-    if (!cycleZoneId || !selectedSKU || method === 'ai') return;
+    if (!cycleZoneId || !selectedSKU) return;
     const token = localStorage.getItem('sessionToken');
     if (!token) return;
     const response = await fetch(

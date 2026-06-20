@@ -4,7 +4,7 @@ import { pgPool } from '../db.js';
 import { getCanonicalModelId, getModelDefinition } from '../models/registry.js';
 
 const router = express.Router();
-const SELECTION_METHODS = new Set(['grid', 'manual', 'random', 'bayesian']);
+const SELECTION_METHODS = new Set(['grid', 'ai', 'manual', 'random', 'bayesian']);
 
 router.get('/lifecycle-context', authenticateToken, async (req, res) => {
   try {

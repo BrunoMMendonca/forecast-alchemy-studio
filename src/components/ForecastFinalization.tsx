@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine } from 'recharts';
-import { Download, Edit3, Save, Trash2, Eye, TrendingUp, CheckCircle } from 'lucide-react';
+import { Download, Edit3, Trash2, TrendingUp, CheckCircle } from 'lucide-react';
 import { NormalizedSalesData, ForecastResult } from '@/types/forecast';
 import { useToast } from '@/hooks/use-toast';
 import { exportForecastResults, generateSOPSummary, ExportOptions } from '@/utils/exportUtils';
@@ -50,10 +50,6 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
     return Array.from(new Set(forecastResults.map(r => r.sku))).sort();
   }, [forecastResults]);
 
-  const models = useMemo(() => {
-    return Array.from(new Set(forecastResults.map(r => r.model))).sort();
-  }, [forecastResults]);
-
   const descriptions = useMemo(() => {
     const map: Record<string, string> = {};
     (cleanedData.length > 0 ? cleanedData : historicalData).forEach(d => {
@@ -73,27 +69,21 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
     }
   }, [skus, selectedSKU, setSelectedSKU]);
 
-  // Initialize editable forecasts and auto-select best models
+  // Review has already selected one model per SKU. Finalize only prepares values and exports.
   React.useEffect(() => {
     const newEditableForecasts: Record<string, EditableForecast[]> = {};
     const newFinalizedModels: Record<string, string> = {};
     
     skus.forEach(sku => {
-      const skuResults = forecastResults.filter(r => r.sku === sku);
-      
-      if (skuResults.length > 0) {
-        const bestResult = skuResults.reduce((best, current) => 
-          (current.compositeScore || 0) > (best.compositeScore || 0) ? current : best
-        );
-        
-        if (bestResult && bestResult.predictions) {
-          newEditableForecasts[sku] = bestResult.predictions.map(p => ({
+      const selectedResult = forecastResults.find(r => r.sku === sku);
+
+      if (selectedResult?.predictions) {
+          newEditableForecasts[sku] = selectedResult.predictions.map(p => ({
             date: p.date,
             value: p.value,
             isEdited: false
           }));
-          newFinalizedModels[sku] = bestResult.model;
-        }
+          newFinalizedModels[sku] = selectedResult.model;
       }
     });
     
@@ -123,39 +113,6 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
 
     return [...skuHistorical, ...forecastData];
   }, [cleanedData, selectedSKU, editableForecasts]);
-
-  const selectedSKUResults = forecastResults.filter(r => r.sku === selectedSKU);
-  
-  const bestModel = selectedSKUResults.length > 0 
-    ? selectedSKUResults.reduce((best, current) => 
-        (current.compositeScore || 0) > (best.compositeScore || 0) ? current : best
-      )
-    : null;
-
-  const handleModelSelection = (sku: string, model: string) => {
-    setFinalizedModels(prev => ({
-      ...prev,
-      [sku]: model
-    }));
-
-    // Update editable forecasts to match the selected model
-    const selectedResult = forecastResults.find(r => r.sku === sku && r.model === model);
-    if (selectedResult) {
-      setEditableForecasts(prev => ({
-        ...prev,
-        [sku]: selectedResult.predictions.map(p => ({
-          date: p.date,
-          value: p.value,
-          isEdited: false
-        }))
-      }));
-    }
-
-    toast({
-      title: "Model Selected",
-      description: `${model} selected for ${sku}`,
-    });
-  };
 
   const handleEditForecast = (index: number, newValue: number) => {
     if (!selectedSKU) return;
@@ -280,13 +237,18 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Step 1: Model Selection & Review */}
+      {/* Review owns model selection. Finalize owns value adjustments and the immutable snapshot. */}
       <div className="space-y-6">
         <div className="flex items-center gap-3">
           <div className="flex items-center justify-center w-8 h-8 bg-blue-100 rounded-full">
             <span className="text-sm font-semibold text-blue-600">1</span>
           </div>
-          <h2 className="text-xl font-semibold text-slate-800">Model Selection & Review</h2>
+          <div>
+            <h2 className="text-xl font-semibold text-slate-800">Final adjustments</h2>
+            <p className="text-sm text-slate-500">
+              Model decisions are locked in from Review. Adjust final values here before creating the finalization snapshot.
+            </p>
+          </div>
         </div>
 
         {/* Controls */}
@@ -327,61 +289,10 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
 
           <div className="flex items-center gap-2">
             <Badge variant="secondary">
-              Selected: {finalizedModels[selectedSKU] || 'None'}
+              Review selection: {finalizedModels[selectedSKU] || 'None'}
             </Badge>
-            {bestModel?.compositeScore && (
-              <Badge variant="outline">
-                {bestModel.compositeScore.toFixed(1)}% Score
-              </Badge>
-            )}
           </div>
         </div>
-
-        {/* Model Selection for Current SKU */}
-        {selectedSKU && (
-          <Card>
-            <CardHeader>
-              <CardTitle>Select Best Model for {selectedSKU}</CardTitle>
-              <CardDescription>
-                Choose the forecasting model that best fits your needs
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {selectedSKUResults.map((result) => (
-                  <div
-                    key={result.model}
-                    className={`p-4 border rounded-lg cursor-pointer transition-all ${
-                      finalizedModels[selectedSKU] === result.model
-                        ? 'border-blue-500 bg-blue-50'
-                        : 'border-slate-200 hover:border-slate-300'
-                    }`}
-                    onClick={() => handleModelSelection(selectedSKU, result.model)}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <h4 className="font-medium">{result.model}</h4>
-                      {finalizedModels[selectedSKU] === result.model && (
-                        <CheckCircle className="h-5 w-5 text-blue-500" />
-                      )}
-                    </div>
-                    <div className="space-y-1 text-sm">
-                      <div className="flex justify-between">
-                        <span>Performance:</span>
-                        <Badge variant={result.compositeScore && result.compositeScore > 80 ? 'default' : 'secondary'}>
-                          {result.compositeScore?.toFixed(1) || 'N/A'}%
-                        </Badge>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Predictions:</span>
-                        <span>{result.predictions.length} periods</span>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        )}
 
         {/* Visualization */}
         <Card>
@@ -515,12 +426,12 @@ export const ForecastFinalization: React.FC<ForecastFinalizationProps> = ({
           </Card>
         )}
 
-        {/* Model Selection Summary */}
+        {/* Approved selection summary */}
         <Card>
           <CardHeader>
-            <CardTitle>Model Selection Summary</CardTitle>
+            <CardTitle>Approved selection summary</CardTitle>
             <CardDescription>
-              Review your model selections for all SKUs
+              These are the model decisions accepted in Review.
             </CardDescription>
           </CardHeader>
           <CardContent>

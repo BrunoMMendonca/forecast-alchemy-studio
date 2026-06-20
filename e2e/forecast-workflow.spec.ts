@@ -106,35 +106,30 @@ test('upload through independent zone finalization', async ({ page }) => {
   }, { timeout: 120_000, intervals: [1000, 2000, 5000] }).toBe(true);
 
   await page.getByRole('button', { name: 'Review' }).click();
-  await expect(page.getByRole('heading', { name: 'Optimization Results' })).toBeVisible({
+  await expect(page.getByRole('heading', { name: 'Forecast decision workspace' })).toBeVisible({
     timeout: 30_000,
   });
-  const gridBadge = page.getByText('Grid', { exact: true }).first();
-  await expect(gridBadge).toBeVisible({ timeout: 30_000 });
-  await gridBadge.click();
-  const manualBadge = page.getByText('Manual', { exact: true }).first();
-  await expect(manualBadge).toBeVisible({ timeout: 30_000 });
-  await manualBadge.click();
-  const reasonDialog = page.getByRole('dialog');
-  await expect(reasonDialog.getByRole('heading', { name: 'Use manual model parameters' })).toBeVisible();
-  await reasonDialog.locator('textarea').fill(
-    'Browser E2E validates an explicit planner model selection.'
-  );
-  await expect(reasonDialog.getByText('Draft saved')).toBeVisible();
-  await reasonDialog.getByRole('button', { name: 'Use manual parameters' }).click();
+  await expect(page.getByText('Portfolio', { exact: true })).toBeVisible();
+  await expect(page.getByText('Attribute group', { exact: true })).toBeVisible();
+  await expect(page.getByText('SKU detail', { exact: true })).toBeVisible();
 
   await expect.poll(async () => {
     const result = await pgPool.query(
-      `SELECT override_reason
+      `SELECT COUNT(*)::integer AS count
        FROM forecast_model_selections
        WHERE company_id = $1 AND cycle_zone_id = $2`,
       [fixture.companyId, cycleZone.id]
     );
-    return result.rows[0]?.override_reason || '';
-  }).toContain('Browser E2E');
+    return result.rows[0].count;
+  }).toBe(0);
 
-  await page.getByRole('button', { name: 'Approve forecast' }).click();
-  await expect(page.getByRole('heading', { name: 'Model Selection & Review' })).toBeVisible({
+  await page.getByRole('button', { name: 'Accept all recommendations' }).click();
+  await expect(page.getByText('Review complete', { exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
+
+  await page.getByRole('button', { name: 'Approve selections and continue' }).click();
+  await expect(page.getByRole('heading', { name: 'Final adjustments' })).toBeVisible({
     timeout: 30_000,
   });
   await page.getByRole('button', { name: 'Finalize forecast' }).click();

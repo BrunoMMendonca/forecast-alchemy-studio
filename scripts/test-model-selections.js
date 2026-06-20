@@ -67,6 +67,21 @@ try {
   const gridBody = await gridResponse.json();
   assert.equal(gridResponse.status, 200, JSON.stringify(gridBody));
 
+  const aiResponse = await fetch(selectionUrl, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      selectedModelId: 'linear-trend',
+      selectedMethod: 'ai',
+      selectedParameters: { window: 8 },
+      parameterSets: { ai: { window: 8 } },
+      selectionSource: 'automatic'
+    })
+  });
+  const aiBody = await aiResponse.json();
+  assert.equal(aiResponse.status, 200, JSON.stringify(aiBody));
+  assert.equal(aiBody.selection.selected_method, 'ai');
+
   const invalidManual = await fetch(selectionUrl, {
     method: 'PUT',
     headers,
@@ -98,6 +113,7 @@ try {
     manualSelection.parameter_sets.manual,
     { fallback: 'last_observation' }
   );
+  assert.deepEqual(manualSelection.parameter_sets.ai, { window: 8 });
   assert.equal(manualSelection.selected_by, scope.user_id);
   assert.match(manualSelection.override_reason, /stable baseline/);
 
@@ -108,9 +124,9 @@ try {
      ORDER BY id`,
     [manualSelection.id]
   );
-  assert.deepEqual(eventResult.rows.map(row => row.event_type), ['selected', 'changed']);
-  assert.equal(eventResult.rows[1].changed_by, scope.user_id);
-  assert.match(eventResult.rows[1].reason, /stable baseline/);
+  assert.deepEqual(eventResult.rows.map(row => row.event_type), ['selected', 'changed', 'changed']);
+  assert.equal(eventResult.rows[2].changed_by, scope.user_id);
+  assert.match(eventResult.rows[2].reason, /stable baseline/);
 
   const createCycleResponse = await fetch(`${baseUrl}/sop-cycles`, {
     method: 'POST',
@@ -145,6 +161,7 @@ try {
   assert.equal(inheritedResult.rows[0].selected_model_id, 'naive');
   assert.equal(inheritedResult.rows[0].selected_method, 'manual');
   assert.deepEqual(inheritedResult.rows[0].parameter_sets.grid, { window: 6 });
+  assert.deepEqual(inheritedResult.rows[0].parameter_sets.ai, { window: 8 });
   assert.equal(inheritedResult.rows[0].event_type, 'inherited');
 
   console.log('Persistent model-selection and inheritance checks passed.');

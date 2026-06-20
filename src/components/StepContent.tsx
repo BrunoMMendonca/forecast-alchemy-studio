@@ -366,38 +366,24 @@ export const StepContent: React.FC<StepContentProps> = ({
         );
       case 5:
         return (
-          <div className="space-y-6">
-            <ReviewTuneStep
-              data={cleanedData.length > 0 ? cleanedData : salesData}
-              models={models}
-              updateModel={updateModel}
-              aiForecastModelOptimizationEnabled={aiForecastModelOptimizationEnabled}
-              isOptimizing={isOptimizing}
-              processedDataInfo={processedDataInfo}
-              datasetId={processedDataInfo?.datasetId}
-              cycleZoneId={activeZone?.cycleZoneId}
-            />
-            <div className="flex justify-end">
-              <Button
-                onClick={async () => {
-                  if (!activeZone?.cycleZoneId) return;
-                  const token = localStorage.getItem('sessionToken');
-                  const response = await fetch(
-                    `/api/forecast/results?cycleZoneId=${activeZone.cycleZoneId}`,
-                    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
-                  );
-                  const result = await response.json().catch(() => ({}));
-                  if (!response.ok) {
-                    throw new Error(result.error || 'Failed to load forecast results.');
-                  }
-                  setForecastResults(result.forecasts || []);
-                  handleStepChange(6);
-                }}
-              >
-                Approve forecast
-              </Button>
-            </div>
-          </div>
+          <ReviewTuneStep
+            data={cleanedData.length > 0 ? cleanedData : salesData}
+            models={models}
+            updateModel={updateModel}
+            aiForecastModelOptimizationEnabled={aiForecastModelOptimizationEnabled}
+            isOptimizing={isOptimizing}
+            processedDataInfo={processedDataInfo}
+            datasetId={processedDataInfo?.datasetId}
+            cycleZoneId={activeZone?.cycleZoneId}
+            cycleName={activeCycle?.name}
+            divisionName={processedDataInfo?.divisionName}
+            salesZoneName={activeZone?.salesZoneName || processedDataInfo?.salesZoneName}
+            datasetVersion={activeZone?.datasetVersion || processedDataInfo?.versionNumber}
+            onApprove={async selectedForecasts => {
+              setForecastResults(selectedForecasts);
+              handleStepChange(6);
+            }}
+          />
         );
       case 6:
         return (
