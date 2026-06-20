@@ -222,8 +222,8 @@ export const useDataHandlers = ({
 
       if (totalJobsSkipped > 0) {
       toast({
-          title: 'Some optimizations were skipped',
-          description: `${totalJobsSkipped} model/SKU combination(s) did not meet model requirements. Open the queue's Skipped tab for the exact reason.`,
+          title: 'Some optimizations were not run',
+          description: `${totalJobsSkipped} model/SKU combination(s) did not meet model requirements. Open the queue's Not run tab for the exact reason.`,
           variant: 'default',
       });
     }

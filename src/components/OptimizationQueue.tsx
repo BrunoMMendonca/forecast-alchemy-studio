@@ -110,7 +110,7 @@ const getStatusDisplayText = (status: string) => {
     case 'cancelled':
       return 'Cancelled';
     case 'skipped':
-      return 'Skipped';
+      return 'Not run';
     default:
       return status;
   }
@@ -227,7 +227,7 @@ const BatchCard = ({
                 <SkipForward className="h-4 w-4 text-orange-500" />
                 {batch.skippedJobs || 0}
               </span>
-              <span className="text-xs text-gray-500">Skipped</span>
+              <span className="text-xs text-gray-500">Not run</span>
             </div>
           </div>
           <div className="text-center">
@@ -477,7 +477,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                   <CardContent className="p-4">
                     <div className="flex items-center gap-2">
                       <SkipForward className="h-4 w-4 text-orange-500" />
-                      <span className="text-sm text-gray-600">Skipped</span>
+                      <span className="text-sm text-gray-600">Not run</span>
                     </div>
                     <div className="text-2xl font-bold text-orange-600">
                       {summary.skipped || 0}
@@ -532,7 +532,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                   </TabsTrigger>
                   <TabsTrigger value="skipped" className="flex items-center gap-2">
                     <SkipForward className="h-4 w-4" />
-                    Skipped ({summary.skipped})
+                    Not run ({summary.skipped})
                   </TabsTrigger>
                   <TabsTrigger value="failed" className="flex items-center gap-2">
                     <XCircle className="h-4 w-4" />
@@ -590,7 +590,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                         className="text-blue-600 hover:text-blue-700 hover:bg-blue-50"
                       >
                         <Info className="h-4 w-4 mr-2" />
-                        Learn more about skipped optimizations
+                        Why some optimizations were not run
                       </Button>
                     )}
                     
@@ -607,9 +607,9 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                         <div className="flex items-start gap-2 pr-8">
                           <Info className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
                           <div className="text-sm text-blue-800">
-                            <p className="font-medium mb-1">About Skipped Optimizations</p>
+                            <p className="font-medium mb-1">Why these optimizations were not run</p>
                             <p>
-                              Skipped jobs were requested but not run because the selected model's
+                              These jobs were requested but not run because the selected model's
                               requirements were not met—for example, the SKU may not have enough
                               history. They finish automatically and do not block the batch.
                             </p>
@@ -621,7 +621,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                   <div className="space-y-4 max-h-96 overflow-y-auto">
                     {skippedOptimizations.length === 0 ? (
                       <div className="text-center py-8 text-gray-500">
-                        No skipped optimizations
+                        No optimizations were excluded by model requirements
                       </div>
                     ) : (
                       skippedOptimizations.map((batch, index) => (

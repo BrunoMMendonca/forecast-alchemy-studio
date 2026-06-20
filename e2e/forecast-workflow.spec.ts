@@ -159,7 +159,7 @@ test('upload through independent zone finalization', async ({ page }) => {
   if (await clearCompleted.isEnabled()) {
     await clearCompleted.click();
     await expect(queue.getByText('Completed (0)', { exact: true })).toBeVisible();
-    await expect(queue.getByText('Skipped (0)', { exact: true })).toBeVisible();
+    await expect(queue.getByText('Not run (0)', { exact: true })).toBeVisible();
   }
   page.once('dialog', dialog => dialog.accept());
   await queue.getByRole('button', { name: 'Reset All' }).click();
@@ -171,7 +171,7 @@ test('upload through independent zone finalization', async ({ page }) => {
   });
   await expect(emptyQueue.getByText('Active (0)', { exact: true })).toBeVisible();
   await expect(emptyQueue.getByText('Completed (0)', { exact: true })).toBeVisible();
-  await expect(emptyQueue.getByText('Skipped (0)', { exact: true })).toBeVisible();
+  await expect(emptyQueue.getByText('Not run (0)', { exact: true })).toBeVisible();
   await expect(emptyQueue.getByText('Failed (0)', { exact: true })).toBeVisible();
 });
 
