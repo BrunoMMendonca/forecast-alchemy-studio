@@ -67,6 +67,15 @@ export const StepContent: React.FC<StepContentProps> = ({
   
   const [salesData, setSalesData] = useState<NormalizedSalesData[]>([]);
   const [cleanedData, setCleanedData] = useState<NormalizedSalesData[]>([]);
+  const [loadedDataInfo, setLoadedDataInfo] = useState<{
+    columns?: string[];
+    columnRoles?: string[];
+    aggregatableFields?: Array<{
+      name: string;
+      datasetColumn?: string;
+      fieldType?: string;
+    }>;
+  }>({});
   const [isLoadingData, setIsLoadingData] = useState(false);
   const [configurationMode, setConfigurationMode] = useState<'recommended' | 'advanced'>('recommended');
   const [validationPeriods, setValidationPeriods] = useState(6);
@@ -85,6 +94,7 @@ export const StepContent: React.FC<StepContentProps> = ({
     ) {
       setCleanedData([]);
       setSalesData([]);
+      setLoadedDataInfo({});
       prevDatasetIdRef.current = processedDataInfo.datasetId;
     }
   }, [processedDataInfo?.datasetId]);
@@ -122,6 +132,11 @@ export const StepContent: React.FC<StepContentProps> = ({
             });
             setSalesData(data.data || []);
             setCleanedData([]);
+            setLoadedDataInfo({
+              columns: data.columns || [],
+              columnRoles: data.columnRoles || [],
+              aggregatableFields: data.aggregatableFields || [],
+            });
           } else {
             const error = await response.json().catch(() => ({}));
             console.error(
@@ -254,7 +269,10 @@ export const StepContent: React.FC<StepContentProps> = ({
             <CardContent>
               <DataVisualization 
                 data={cleanedData.length > 0 ? cleanedData : salesData} 
-                processedDataInfo={processedDataInfo}
+                processedDataInfo={{
+                  ...processedDataInfo,
+                  ...loadedDataInfo,
+                }}
               />
               {processedDataInfo && (
                 <div className="mt-6 flex justify-end">

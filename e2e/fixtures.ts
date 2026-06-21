@@ -69,9 +69,25 @@ export async function createForecastTenantFixture(): Promise<ForecastTenantFixtu
         salesZoneUploadStyle: 'combined',
         importLevel: 'company',
         divisionCsvType: 'withDivisionColumn',
+        aggregatableFields: [
+          { id: 'brand', name: 'Brand', datasetColumn: 'Brand' },
+        ],
       },
       userId,
     ]
+  );
+  const brandDefinition = await pgPool.query(
+    `INSERT INTO aggregatable_field_defs (
+       company_id, field_name, field_type, created_by
+     ) VALUES ($1, 'Brand', 'aggregatable', $2)
+     RETURNING id`,
+    [companyId, userId]
+  );
+  await pgPool.query(
+    `INSERT INTO dataset_aggregatable_field_map (
+       company_id, field_def_id, dataset_column, created_by
+     ) VALUES ($1, $2, 'Brand', $3)`,
+    [companyId, brandDefinition.rows[0].id, userId]
   );
   const token = jwt.sign(
     { userId },

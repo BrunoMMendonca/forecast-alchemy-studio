@@ -64,6 +64,11 @@ test('upload through independent zone finalization', async ({ page }) => {
   });
   await page.getByRole('button', { name: 'Approve cleaned data' }).click();
   await expect(page.getByRole('heading', { name: 'Explore' })).toBeVisible();
+  const aggregateControl = page.getByText('Aggregate by:', { exact: true }).locator('..');
+  await aggregateControl.getByRole('combobox').first().click();
+  await page.getByRole('option', { name: 'Brand', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Actual by Brand - All' })).toBeVisible();
+  await expect(page.getByText('Aurora', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Configure forecast' }).click();
   await expect(page.getByRole('heading', { name: 'Configure forecast' })).toBeVisible();
   await page.getByRole('button', { name: 'Continue to optimization' }).click();

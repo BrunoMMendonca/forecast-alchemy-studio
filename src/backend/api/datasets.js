@@ -837,16 +837,16 @@ router.delete('/datasets/:datasetId', authenticateToken, async (req, res) => {
 // GET /api/datasets/load-processed-data - Load processed data for a dataset
 router.get('/load-processed-data', authenticateToken, async (req, res) => {
   try {
-    const { datasetId } = req.query;
+    const datasetId = Number(req.query.datasetId);
     const userId = req.user.id;
     
-    if (!datasetId) {
+    if (!Number.isInteger(datasetId) || datasetId <= 0) {
       return res.status(400).json({ error: 'Dataset ID is required' });
     }
     
     // Verify user has access to this dataset
     const accessQuery = `
-      SELECT d.id, d.company_id 
+      SELECT d.id, d.company_id, d.division_id, d.source_id, d.version_number, d.metadata
       FROM datasets d
       JOIN users u ON d.company_id = u.company_id
       WHERE d.id = $1 AND u.id = $2
@@ -858,13 +858,115 @@ router.get('/load-processed-data', authenticateToken, async (req, res) => {
       return res.status(403).json({ error: 'Access denied' });
     }
     
-    // Get time series data for this dataset
+    const dataset = accessResult.rows[0];
+    const configuredFieldsResult = await pgPool.query(
+      `SELECT DISTINCT ON (definition.id)
+         definition.id,
+         definition.field_name,
+         definition.field_type,
+         mapping.dataset_column
+       FROM aggregatable_field_defs definition
+       JOIN dataset_aggregatable_field_map mapping
+         ON mapping.field_def_id = definition.id
+        AND mapping.company_id = definition.company_id
+       WHERE definition.company_id = $1
+         AND definition.field_type IN ('aggregatable', 'lifecycle')
+         AND (mapping.division_id IS NULL OR mapping.division_id = $2)
+       ORDER BY
+         definition.id,
+         CASE WHEN mapping.division_id = $2 THEN 0 ELSE 1 END,
+         mapping.field_order,
+         mapping.id`,
+      [dataset.company_id, dataset.division_id]
+    );
+
+    const configuredFields = configuredFieldsResult.rows.map(row => ({
+      id: row.id,
+      name: row.field_name,
+      datasetColumn: row.dataset_column,
+      fieldType: row.field_type
+    }));
+
+    const attributeValuesResult = configuredFields.length === 0
+      ? { rows: [] }
+      : await pgPool.query(
+          `SELECT
+             sku.sku_code,
+             definition.field_name,
+             COALESCE(dataset_value.value, legacy_value.value) AS value
+           FROM skus sku
+           CROSS JOIN aggregatable_field_defs definition
+           LEFT JOIN LATERAL (
+             SELECT history.value
+             FROM sku_aggregatable_value_history history
+             LEFT JOIN datasets history_dataset
+               ON history_dataset.id = history.source_dataset_id
+              AND history_dataset.company_id = history.company_id
+             WHERE history.company_id = sku.company_id
+               AND history.sku_id = sku.id
+               AND history.field_def_id = definition.id
+               AND (
+                 history.source_dataset_id = $4
+                 OR (
+                   history_dataset.source_id = $5
+                   AND history_dataset.version_number <= $6
+                 )
+               )
+             ORDER BY
+               CASE WHEN history.source_dataset_id = $4 THEN 0 ELSE 1 END,
+               history_dataset.version_number DESC,
+               history.changed_at DESC,
+               history.id DESC
+             LIMIT 1
+           ) dataset_value ON TRUE
+           LEFT JOIN LATERAL (
+             SELECT current_value.value
+             FROM sku_aggregatable_values current_value
+             WHERE current_value.company_id = sku.company_id
+               AND current_value.sku_id = sku.id
+               AND current_value.field_def_id = definition.id
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM sku_aggregatable_value_history any_history
+                 WHERE any_history.company_id = sku.company_id
+                   AND any_history.sku_id = sku.id
+                   AND any_history.field_def_id = definition.id
+               )
+             LIMIT 1
+           ) legacy_value ON TRUE
+           WHERE sku.company_id = $1
+             AND sku.division_id = $2
+             AND definition.company_id = sku.company_id
+             AND definition.id = ANY($3::int[])
+             AND COALESCE(dataset_value.value, legacy_value.value) IS NOT NULL`,
+          [
+            dataset.company_id,
+            dataset.division_id,
+            configuredFields.map(field => field.id),
+            datasetId,
+            dataset.source_id,
+            dataset.version_number
+          ]
+        );
+
+    const attributesBySku = new Map();
+    for (const row of attributeValuesResult.rows) {
+      const attributes = attributesBySku.get(row.sku_code) || {};
+      attributes[row.field_name] = row.value;
+      attributesBySku.set(row.sku_code, attributes);
+    }
+
+    // Reconstruct the immutable dataset version with its product attributes.
     const dataQuery = `
       SELECT 
         tsd.sku_code,
         tsd.date::text AS date,
-        tsd.value
+        tsd.value,
+        sku.description
       FROM time_series_data tsd
+      LEFT JOIN skus sku
+        ON sku.id = tsd.sku_id
+       AND sku.company_id = tsd.company_id
       WHERE tsd.dataset_id = $1
       ORDER BY tsd.sku_code, tsd.date
     `;
@@ -874,11 +976,19 @@ router.get('/load-processed-data', authenticateToken, async (req, res) => {
     // Transform data to the expected format
     const transformedData = dataResult.rows.map(row => ({
       'Material Code': row.sku_code,
+      'Description': row.description || undefined,
       'Date': row.date,
-      'Sales': row.value
+      'Sales': Number(row.value),
+      ...(attributesBySku.get(row.sku_code) || {})
     }));
-    
-    res.json({ data: transformedData });
+
+    const metadata = dataset.metadata || {};
+    res.json({
+      data: transformedData,
+      columns: metadata.columns || [],
+      columnRoles: metadata.columnRoles || [],
+      aggregatableFields: configuredFields.map(({ id, ...field }) => field)
+    });
   } catch (error) {
     console.error('Error loading processed data:', error);
     res.status(500).json({ error: 'Failed to load processed data' });

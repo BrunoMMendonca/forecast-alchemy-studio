@@ -19,6 +19,11 @@ interface DataVisualizationProps {
     uuid?: string;
     columnRoles?: string[];
     columns?: string[];
+    aggregatableFields?: Array<{
+      name: string;
+      datasetColumn?: string;
+      fieldType?: string;
+    }>;
   } | null;
 }
 
@@ -101,13 +106,22 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data, proc
       }));
   }, [data, selectedSKU, processedDataInfo]);
 
-  // 1. Detect aggregatable fields (exclude fixed fields)
+  // Prefer the organization/dataset contract. Fall back to discovered normalized
+  // row keys for legacy datasets that predate persisted field definitions.
   const aggregatableFields = useMemo(() => {
     if (data.length === 0) return [];
     const exclude = new Set(['Material Code', 'Description', 'Date', 'Sales', 'note']);
-    const fields = Object.keys(data[0]).filter(k => !exclude.has(k));
-    return fields;
-  }, [data]);
+    const configured = (processedDataInfo?.aggregatableFields || [])
+      .map(field => field.name)
+      .filter(name =>
+        name
+        && !exclude.has(name)
+        && data.some(row => row[name] !== undefined && row[name] !== null && String(row[name]).trim())
+      );
+    if (configured.length > 0) return [...new Set(configured)];
+    return [...new Set(data.flatMap(row => Object.keys(row)))]
+      .filter(key => !exclude.has(key));
+  }, [data, processedDataInfo?.aggregatableFields]);
 
   // 2. Add state for selected aggregatable field
   const [selectedAggField, setSelectedAggField] = useState<string>('None');
@@ -165,9 +179,6 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data, proc
       return { date: row.date, [selectedAggValue]: row[selectedAggValue] || 0 };
     });
   }, [aggregated, selectedAggField, selectedAggValue]);
-
-  // Helper: should we aggregate?
-  const isAggregating = selectedAggField !== 'All portfolio' || selectedAggField === 'All portfolio';
 
   // Compute stats for aggregated data or SKU
   const stats = useMemo(() => {
@@ -1546,5 +1557,4 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data, proc
     </div>
   );
 };
-
 
