@@ -8,6 +8,7 @@ import { fetchAvailableModels } from '@/utils/modelConfig';
 import { useGlobalSettings } from '@/hooks/useGlobalSettings';
 import { OptimizationQueuePopup } from '@/components/OptimizationQueuePopup';
 import { ForecastCycleBar } from '@/components/ForecastCycleBar';
+import { ExceptionCenter } from '@/components/ExceptionCenter';
 import { CsvUploadResult } from '@/components/CsvImportWizard';
 import { ForecastResult, ModelConfig } from '@/types/forecast';
 import { useSKUStore } from '@/store/skuStore';
@@ -64,7 +65,7 @@ const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
 
 export const MainLayout: React.FC = () => {
   const location = useLocation();
-  const { skuGroups } = useOptimizationStatusContext();
+  const { skuGroups, summary: optimizationSummary } = useOptimizationStatusContext();
   const showFloatingButton = location.pathname.startsWith('/forecast');
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -397,6 +398,19 @@ export const MainLayout: React.FC = () => {
         className="fixed right-16 z-50 flex flex-row items-center gap-4"
         style={{ top: `${floatingTop}px` }}
       >
+        {showFloatingButton && (
+          <ExceptionCenter
+            activeCycle={activeCycle}
+            activeSalesZoneId={processedDataInfo?.salesZoneId}
+            currentStep={currentStep}
+            processedDataInfo={processedDataInfo}
+            skuGroups={skuGroups}
+            forecastResultsLength={forecastResults.length}
+            isOptimizing={optimizationSummary.isOptimizing}
+            onNavigateToStep={setCurrentStep}
+            onOpenQueue={() => setIsQueueOpen(true)}
+          />
+        )}
         <JobMonitorButton onOpen={() => setIsQueueOpen(true)} />
         <FloatingSettingsButton
           {...globalSettings}
