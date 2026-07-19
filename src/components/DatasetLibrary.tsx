@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useEffect, useState } from 'react';
 import { Archive, ArchiveRestore, CalendarRange, Database, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -63,9 +64,9 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
     if (!showUpload) return;
     setScopeOptionsLoading(true);
     Promise.all([
-      fetch('/api/divisions', { headers: authHeaders() }).then(response => response.json()),
-      fetch('/api/sales-zones', { headers: authHeaders() }).then(response => response.json()),
-      fetch('/api/organization-structure-config', { headers: authHeaders() }).then(response => response.json()),
+      apiFetch('/api/divisions', { headers: authHeaders() }).then(response => response.json()),
+      apiFetch('/api/sales-zones', { headers: authHeaders() }).then(response => response.json()),
+      apiFetch('/api/organization-structure-config', { headers: authHeaders() }).then(response => response.json()),
     ]).then(([divisionResult, zoneResult, organizationResult]) => {
       const nextDivisions = Array.isArray(divisionResult) ? divisionResult : [];
       const nextDivisionUploadStyle = getDivisionUploadStyle(organizationResult.config);
@@ -101,7 +102,7 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
   }, [availableZones, selectedSalesZoneId, uploadStyle]);
 
   const updateDataset = async (datasetId: string, updates: Record<string, unknown>) => {
-    const response = await fetch(`/api/datasets/${datasetId}`, {
+    const response = await apiFetch(`/api/datasets/${datasetId}`, {
       method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify(updates),
@@ -199,7 +200,7 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
                         className="text-red-600"
                         onClick={async () => {
                           if (!window.confirm(`Delete “${dataset.name}”?`)) return;
-                          await fetch(`/api/datasets/${dataset.id}`, { method: 'DELETE', headers: authHeaders() });
+                          await apiFetch(`/api/datasets/${dataset.id}`, { method: 'DELETE', headers: authHeaders() });
                           await refreshDatasets();
                         }}
                       >

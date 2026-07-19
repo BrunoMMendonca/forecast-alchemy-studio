@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useToast } from '@/hooks/use-toast';
 import { useUnifiedState } from './useUnifiedState';
@@ -54,7 +55,7 @@ export const useBackendJobStatus = (batchId: string | null) => {
 
     const fetchStatus = async () => {
       try {
-        const response = await fetch('/api/jobs/status');
+        const response = await apiFetch('/api/jobs/status');
         if (!response.ok) {
           console.error('[useBackendJobStatus] Failed to fetch job status from backend. Status:', response.status);
           throw new Error('Failed to fetch job status from backend.');

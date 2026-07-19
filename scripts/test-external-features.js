@@ -92,43 +92,88 @@ const marker = `external_feature_test_${crypto.randomUUID()}`;
 let definitionIds = [];
 let targetSourceId = null;
 const fixtureSessionTokens = [];
+const fixtureCompanyIds = [];
 try {
-  const sessions = await pgPool.query(
-    `SELECT DISTINCT ON (users.company_id)
-       users.company_id, users.id AS user_id, session.session_token
-     FROM user_sessions session
-     JOIN users ON users.id = session.user_id
-     WHERE session.is_active = TRUE
-       AND session.expires_at > NOW()
-       AND users.company_id IS NOT NULL
-     ORDER BY users.company_id, session.created_at DESC`
-  );
-  assert(sessions.rows.length >= 2, 'External-feature API test needs two active tenants.');
-  const target = sessions.rows[0];
-  const attacker = sessions.rows[1];
-  for (const tenant of [target, attacker]) {
+  const createTenant = async ({ label, withDatasetSource = false }) => {
+    const company = await pgPool.query(
+      `INSERT INTO companies (name, setup_completed)
+       VALUES ($1, TRUE)
+       RETURNING id`,
+      [`External Feature ${label} ${crypto.randomUUID()}`]
+    );
+    const companyId = company.rows[0].id;
+    fixtureCompanyIds.push(companyId);
+    const user = await pgPool.query(
+      `INSERT INTO users (
+         company_id, username, email, password_hash, is_active, setup_completed
+       ) VALUES ($1, $2, $3, 'test', TRUE, TRUE)
+       RETURNING id`,
+      [
+        companyId,
+        `external_feature_${label}_${companyId}`,
+        `external-feature-${label}-${companyId}@example.com`,
+      ]
+    );
+    const userId = user.rows[0].id;
+    await pgPool.query(
+      `INSERT INTO user_roles (user_id, company_id, role_type, is_active)
+       VALUES ($1, $2, 'company_admin', TRUE)`,
+      [userId, companyId]
+    );
     const token = jwt.sign(
-      { userId: tenant.user_id },
+      { userId },
       process.env.JWT_SECRET || 'your-secret-key-change-in-production',
       { expiresIn: '10m' }
     );
     await pgPool.query(
       `INSERT INTO user_sessions (
-         user_id, session_token, refresh_token, expires_at
+       user_id, session_token, refresh_token, expires_at
        ) VALUES ($1, $2, $3, NOW() + INTERVAL '10 minutes')`,
-      [tenant.user_id, token, crypto.randomBytes(32).toString('hex')]
+      [userId, token, crypto.randomBytes(32).toString('hex')]
     );
     fixtureSessionTokens.push(token);
-    tenant.session_token = token;
-  }
-  const source = await pgPool.query(
-    `SELECT id FROM dataset_sources
-     WHERE company_id = $1 AND status = 'active'
-     ORDER BY id LIMIT 1`,
-    [target.company_id]
-  );
-  assert.equal(source.rowCount, 1, 'Target tenant needs an active dataset source.');
-  targetSourceId = source.rows[0].id;
+
+    let datasetSourceId = null;
+    if (withDatasetSource) {
+      const division = await pgPool.query(
+        `INSERT INTO divisions (company_id, name, is_active, created_by)
+         VALUES ($1, 'Forecast Division', TRUE, $2)
+         RETURNING id`,
+        [companyId, userId]
+      );
+      const zone = await pgPool.query(
+        `INSERT INTO sales_zones (company_id, name, is_active, created_by)
+         VALUES ($1, 'Forecast Zone', TRUE, $2)
+         RETURNING id`,
+        [companyId, userId]
+      );
+      await pgPool.query(
+        `INSERT INTO division_sales_zones (
+           company_id, division_id, sales_zone_id, assigned_by
+         ) VALUES ($1, $2, $3, $4)`,
+        [companyId, division.rows[0].id, zone.rows[0].id, userId]
+      );
+      const source = await pgPool.query(
+        `INSERT INTO dataset_sources (
+           company_id, division_id, sales_zone_id, name, status, created_by
+         ) VALUES ($1, $2, $3, 'External Feature Source', 'active', $4)
+         RETURNING id`,
+        [companyId, division.rows[0].id, zone.rows[0].id, userId]
+      );
+      datasetSourceId = source.rows[0].id;
+    }
+
+    return {
+      company_id: companyId,
+      user_id: userId,
+      session_token: token,
+      dataset_source_id: datasetSourceId,
+    };
+  };
+
+  const target = await createTenant({ label: 'target', withDatasetSource: true });
+  const attacker = await createTenant({ label: 'attacker' });
+  targetSourceId = target.dataset_source_id;
   const baseUrl = process.env.API_BASE_URL || `http://localhost:${process.env.PORT || 3001}/api`;
   const request = (path, token, options = {}) => fetch(`${baseUrl}${path}`, {
     ...options,
@@ -208,6 +253,12 @@ try {
     await pgPool.query(
       'DELETE FROM user_sessions WHERE session_token = ANY($1::text[])',
       [fixtureSessionTokens]
+    );
+  }
+  if (fixtureCompanyIds.length > 0) {
+    await pgPool.query(
+      'DELETE FROM companies WHERE id = ANY($1::int[])',
+      [fixtureCompanyIds]
     );
   }
   await pgPool.end();

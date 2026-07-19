@@ -1,6 +1,6 @@
 import express from 'express';
 import crypto from 'crypto';
-import { authenticateToken } from '../auth.js';
+import { appendTenantScopeFilter, authenticateToken } from '../auth.js';
 import { pgPool } from '../db.js';
 import {
   getCanonicalModelId,
@@ -57,15 +57,23 @@ router.get('/status', authenticateToken, async (req, res) => {
     }
 
     // Get job counts by status
+    const statusParams = [userId, companyId];
+    const roleScopeFilter = appendTenantScopeFilter(req, statusParams, {
+      division: 'COALESCE(dataset.division_id, cycle.division_id)',
+      salesZone: 'COALESCE(job.sales_zone_id, dataset.sales_zone_id)',
+    });
     const result = await pgPool.query(`
       SELECT 
-        status,
+        job.status,
         COUNT(*) as count
-      FROM optimization_jobs 
-      WHERE user_id = $1 AND company_id = $2
-        AND queue_dismissed_at IS NULL
-      GROUP BY status
-    `, [userId, companyId]);
+      FROM optimization_jobs job
+      LEFT JOIN datasets dataset ON dataset.id = job.dataset_id
+      LEFT JOIN sop_cycles cycle ON cycle.id = job.sop_cycle_id
+      WHERE job.user_id = $1 AND job.company_id = $2
+        AND job.queue_dismissed_at IS NULL
+        ${roleScopeFilter}
+      GROUP BY job.status
+    `, statusParams);
 
     const statusCounts = {
       total: 0,
@@ -297,41 +305,47 @@ router.get('/', authenticateToken, async (req, res) => {
     }
 
     let query = `
-      SELECT * FROM optimization_jobs 
-      WHERE user_id = $1 AND company_id = $2
+      SELECT job.* FROM optimization_jobs job
+      LEFT JOIN datasets dataset ON dataset.id = job.dataset_id
+      LEFT JOIN sop_cycles cycle ON cycle.id = job.sop_cycle_id
+      WHERE job.user_id = $1 AND job.company_id = $2
     `;
     const params = [userId, companyId];
+    query += appendTenantScopeFilter(req, params, {
+      division: 'COALESCE(dataset.division_id, cycle.division_id)',
+      salesZone: 'COALESCE(job.sales_zone_id, dataset.sales_zone_id)',
+    });
 
     if (sku) {
-      query += ` AND sku_code = $${params.length + 1}`;
+      query += ` AND job.sku_code = $${params.length + 1}`;
       params.push(sku);
     }
 
     if (datasetId) {
-      query += ` AND dataset_id = $${params.length + 1}`;
+      query += ` AND job.dataset_id = $${params.length + 1}`;
       params.push(datasetId);
     }
     if (cycleId) {
-      query += ` AND sop_cycle_id = $${params.length + 1}`;
+      query += ` AND job.sop_cycle_id = $${params.length + 1}`;
       params.push(cycleId);
     }
 
     if (modelId) {
-      query += ` AND method = $${params.length + 1}`;
+      query += ` AND job.method = $${params.length + 1}`;
       params.push(modelId);
     }
 
     if (method) {
-      query += ` AND method = $${params.length + 1}`;
+      query += ` AND job.method = $${params.length + 1}`;
       params.push(method);
     }
 
     if (status) {
-      query += ` AND status = $${params.length + 1}`;
+      query += ` AND job.status = $${params.length + 1}`;
       params.push(status);
     }
 
-    query += ` ORDER BY created_at DESC`;
+    query += ` ORDER BY job.created_at DESC`;
 
     const result = await pgPool.query(query, params);
 

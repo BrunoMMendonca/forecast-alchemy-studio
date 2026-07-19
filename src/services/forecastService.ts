@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { ForecastResult } from '@/types/forecast';
 import { ModelConfig } from '@/types/forecast';
 import { SalesData } from '@/types/forecast';
@@ -81,7 +82,7 @@ export const generateForecasts = async (
     
     if (skus.length === 1) {
       // Single SKU - use existing endpoint
-    const response = await fetch('/api/forecast/generate', {
+    const response = await apiFetch('/api/forecast/generate', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -175,7 +176,7 @@ const generateForecastsForMultipleSKUs = async (
   for (const chunk of chunks) {
     const chunkPromises = chunk.map(async (sku) => {
       try {
-        const response = await fetch('/api/forecast/generate', {
+        const response = await apiFetch('/api/forecast/generate', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -277,7 +278,7 @@ export const generateForecastsWithProgress = async (
     }
     
     try {
-      const response = await fetch('/api/forecast/generate', {
+      const response = await apiFetch('/api/forecast/generate', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -363,7 +364,7 @@ export const generateForecastsWithProgress = async (
  */
 export const checkForecastServiceHealth = async (): Promise<boolean> => {
   try {
-    const response = await fetch('/health', {
+    const response = await apiFetch('/health', {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -381,7 +382,7 @@ export const checkForecastServiceHealth = async (): Promise<boolean> => {
  */
 export const storeForecast = async (request: ForecastStoreRequest): Promise<ForecastStoreResponse> => {
   try {
-    const response = await fetch('/api/forecast/store', {
+    const response = await apiFetch('/api/forecast/store', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -413,7 +414,7 @@ export const getForecasts = async (filters: Partial<ForecastStoreRequest>): Prom
       }
     });
 
-    const response = await fetch(`/api/forecast/store?${queryParams.toString()}`, {
+    const response = await apiFetch(`/api/forecast/store?${queryParams.toString()}`, {
       method: 'GET',
       headers: {
         'Content-Type': 'application/json',
@@ -437,7 +438,7 @@ export const getForecasts = async (filters: Partial<ForecastStoreRequest>): Prom
  */
 export const deleteForecasts = async (filters: Partial<ForecastStoreRequest>): Promise<ForecastStoreResponse> => {
   try {
-    const response = await fetch('/api/forecast/store', {
+    const response = await apiFetch('/api/forecast/store', {
       method: 'DELETE',
       headers: {
         'Content-Type': 'application/json',

@@ -10,6 +10,100 @@ export interface ForecastTenantFixture {
   token: string;
 }
 
+export interface AdminPortalFixture {
+  platformCompanyId: number;
+  targetCompanyId: number;
+  targetCompanyName: string;
+  adminUserId: number;
+  customerUserId: number;
+  customerUsername: string;
+  token: string;
+}
+
+export async function createAdminPortalFixture(): Promise<AdminPortalFixture> {
+  const suffix = crypto.randomUUID();
+  const platformCompany = await pgPool.query(
+    `INSERT INTO companies (name, setup_completed, setup_wizard_accessible)
+     VALUES ($1, TRUE, TRUE) RETURNING id`,
+    [`E2E Platform ${suffix}`]
+  );
+  const targetCompanyName = `E2E Support Customer ${suffix}`;
+  const targetCompany = await pgPool.query(
+    `INSERT INTO companies (name, setup_completed, setup_wizard_accessible)
+     VALUES ($1, TRUE, TRUE) RETURNING id`,
+    [targetCompanyName]
+  );
+  const platformCompanyId = platformCompany.rows[0].id;
+  const targetCompanyId = targetCompany.rows[0].id;
+  const admin = await pgPool.query(
+    `INSERT INTO users (
+       company_id, username, email, password_hash, is_active,
+       setup_completed, is_super_admin
+     ) VALUES ($1, $2, $3, 'e2e-only', TRUE, TRUE, TRUE)
+     RETURNING id`,
+    [platformCompanyId, `platform_${suffix}`, `platform-${suffix}@example.test`]
+  );
+  const customerUsername = `customer_${suffix}`;
+  const customer = await pgPool.query(
+    `INSERT INTO users (
+       company_id, username, email, password_hash, is_active,
+       setup_completed, is_super_admin, login_attempts, locked_until
+     ) VALUES ($1, $2, $3, 'e2e-only', TRUE, TRUE, FALSE, 5,
+               CURRENT_TIMESTAMP + INTERVAL '1 hour')
+     RETURNING id`,
+    [targetCompanyId, customerUsername, `customer-${suffix}@example.test`]
+  );
+  const adminUserId = admin.rows[0].id;
+  const customerUserId = customer.rows[0].id;
+  await pgPool.query(
+    `INSERT INTO user_roles (user_id, company_id, role_type, is_active, created_by)
+     VALUES ($1, $2, 'company_admin', TRUE, $1),
+            ($3, $4, 'company_admin', TRUE, $3)`,
+    [adminUserId, platformCompanyId, customerUserId, targetCompanyId]
+  );
+  const division = await pgPool.query(
+    `INSERT INTO divisions (company_id, name, is_active, created_by)
+     VALUES ($1, 'Support portfolio', TRUE, $2) RETURNING id`,
+    [targetCompanyId, customerUserId]
+  );
+  const zone = await pgPool.query(
+    `INSERT INTO sales_zones (company_id, name, is_active, created_by)
+     VALUES ($1, 'Support zone', TRUE, $2) RETURNING id`,
+    [targetCompanyId, customerUserId]
+  );
+  await pgPool.query(
+    `INSERT INTO division_sales_zones (
+       company_id, division_id, sales_zone_id, is_active, assigned_by
+     ) VALUES ($1, $2, $3, TRUE, $4)`,
+    [targetCompanyId, division.rows[0].id, zone.rows[0].id, customerUserId]
+  );
+  await pgPool.query(
+    `INSERT INTO dataset_sources (
+       company_id, division_id, sales_zone_id, name, created_by
+     ) VALUES ($1, $2, $3, 'Missing version source', $4)`,
+    [targetCompanyId, division.rows[0].id, zone.rows[0].id, customerUserId]
+  );
+  const token = jwt.sign(
+    { userId: adminUserId },
+    process.env.JWT_SECRET || 'your-secret-key-change-in-production',
+    { expiresIn: '30m' }
+  );
+  await pgPool.query(
+    `INSERT INTO user_sessions (user_id, session_token, refresh_token, expires_at)
+     VALUES ($1, $2, $3, CURRENT_TIMESTAMP + INTERVAL '30 minutes')`,
+    [adminUserId, token, crypto.randomBytes(32).toString('hex')]
+  );
+  return {
+    platformCompanyId,
+    targetCompanyId,
+    targetCompanyName,
+    adminUserId,
+    customerUserId,
+    customerUsername,
+    token,
+  };
+}
+
 export async function createForecastTenantFixture(): Promise<ForecastTenantFixture> {
   const suffix = crypto.randomUUID();
   const company = await pgPool.query(

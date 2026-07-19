@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
@@ -45,7 +46,7 @@ const RegisterPage = () => {
     
     try {
       // Step 1: Register the user
-      const registerResponse = await fetch('/api/auth/register', {
+      const registerResponse = await apiFetch('/api/auth/register', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -68,7 +69,7 @@ const RegisterPage = () => {
       }
 
       // Step 2: Automatically log in the user
-      const loginResponse = await fetch('/api/auth/login', {
+      const loginResponse = await apiFetch('/api/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -91,7 +92,7 @@ const RegisterPage = () => {
         // Check setup status and navigate accordingly
         try {
           const sessionToken = loginResult.sessionToken;
-          const setupResponse = await fetch('/api/auth/setup/status', {
+          const setupResponse = await apiFetch('/api/auth/setup/status', {
             headers: {
               'Authorization': `Bearer ${sessionToken}`
             }

@@ -1,5 +1,6 @@
+import { apiFetch, clearSupportSession } from '@/lib/apiClient';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { FloatingSettingsButton } from '@/components/FloatingSettingsButton';
 import { StepNavigation } from '@/components/StepNavigation';
 import { ApplicationShell } from '@/components/ApplicationShell';
@@ -14,6 +15,7 @@ import { ForecastResult, ModelConfig } from '@/types/forecast';
 import { useSKUStore } from '@/store/skuStore';
 import { useOptimizationStatusContext } from '@/contexts/OptimizationStatusContext';
 import type { ForecastCycle } from '@/types/forecastCycle';
+import { Button } from '@/components/ui/button';
 
 const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
   const { summary } = useOptimizationStatusContext();
@@ -65,6 +67,7 @@ const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
 
 export const MainLayout: React.FC = () => {
   const location = useLocation();
+  const navigate = useNavigate();
   const { skuGroups, summary: optimizationSummary } = useOptimizationStatusContext();
   const showFloatingButton = location.pathname.startsWith('/forecast');
   const [isQueueOpen, setIsQueueOpen] = useState(false);
@@ -81,14 +84,14 @@ export const MainLayout: React.FC = () => {
       try {
         const sessionToken = localStorage.getItem('sessionToken');
         if (sessionToken) {
-          const response = await fetch('/api/auth/me', {
+          const response = await apiFetch('/api/auth/context', {
             headers: {
               'Authorization': `Bearer ${sessionToken}`
             }
           });
           if (response.ok) {
             const result = await response.json();
-            setUser(result.user);
+            setUser({ ...result.actor, roles: result.roles });
           }
         }
       } catch (error) {
@@ -99,6 +102,7 @@ export const MainLayout: React.FC = () => {
   }, []);
 
   const handleLogout = () => {
+    clearSupportSession();
     localStorage.removeItem('sessionToken');
     localStorage.removeItem('refreshToken');
     window.location.reload();
@@ -123,7 +127,7 @@ export const MainLayout: React.FC = () => {
     onSettingsChange: async (changedSetting: string) => {
       if (activeCycle?.id) {
         const token = localStorage.getItem('sessionToken');
-        await fetch(`/api/sop-cycles/${activeCycle.id}`, {
+        await apiFetch(`/api/sop-cycles/${activeCycle.id}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -175,7 +179,7 @@ export const MainLayout: React.FC = () => {
     if (!finished || !activeCycle?.id || activeCycle.settings?.resultsStale === false) return;
 
     const token = localStorage.getItem('sessionToken');
-    fetch(`/api/sop-cycles/${activeCycle.id}`, {
+    apiFetch(`/api/sop-cycles/${activeCycle.id}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -273,7 +277,7 @@ export const MainLayout: React.FC = () => {
   useEffect(() => {
     async function fetchDatasetCount() {
       try {
-        const res = await fetch('/api/detect-existing-data');
+        const res = await apiFetch('/api/detect-existing-data');
         if (res.ok) {
           const data = await res.json();
           setDatasetCount(data.datasets?.length || 1);
@@ -344,6 +348,11 @@ export const MainLayout: React.FC = () => {
         onLogout={handleLogout}
         headerContent={
           <>
+              {user?.is_super_admin && (
+                <Button size="sm" variant="outline" onClick={() => navigate('/admin')}>
+                  Admin portal
+                </Button>
+              )}
               {processedDataInfo?.datasetId && (
                 <>
                   <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700">

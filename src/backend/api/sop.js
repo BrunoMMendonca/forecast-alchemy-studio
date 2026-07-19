@@ -1,5 +1,5 @@
 import express from 'express';
-import { authenticateToken } from '../auth.js';
+import { appendTenantScopeFilter, authenticateToken } from '../auth.js';
 import { pgPool } from '../db.js';
 
 const router = express.Router();
@@ -15,6 +15,22 @@ router.get('/', authenticateToken, async (req, res) => {
     const divisionId = parseCycleId(req.query.divisionId);
     const params = [req.user.company_id];
     let filters = '';
+    const visibleZonesFilter = appendTenantScopeFilter(req, params, {
+      division: 'sc.division_id',
+      salesZone: 'fcz.sales_zone_id',
+    });
+    const visibleJobsFilter = appendTenantScopeFilter(req, params, {
+      division: 'sc.division_id',
+      salesZone: 'oj.sales_zone_id',
+    });
+    const visibleCyclesFilter = appendTenantScopeFilter(req, params, {
+      division: 'sc.division_id',
+      salesZone: placeholder => `EXISTS (
+        SELECT 1 FROM forecast_cycle_zones role_zone
+        WHERE role_zone.sop_cycle_id = sc.id
+          AND role_zone.sales_zone_id = ${placeholder}
+      )`,
+    });
     if (datasetId) {
       params.push(datasetId);
       filters += `
@@ -71,24 +87,29 @@ router.get('/', authenticateToken, async (req, res) => {
              JOIN sales_zones sz ON sz.id = fcz.sales_zone_id
              LEFT JOIN datasets d ON d.id = fcz.dataset_version_id
              WHERE fcz.sop_cycle_id = sc.id
+               ${visibleZonesFilter}
            ),
            '[]'::json
          ) AS zones,
          COALESCE((
            SELECT COUNT(*) FROM optimization_jobs oj
            WHERE oj.sop_cycle_id = sc.id AND oj.status IN ('pending', 'running')
+             ${visibleJobsFilter}
          ), 0)::integer AS active_jobs,
          COALESCE((
            SELECT COUNT(*) FROM optimization_jobs oj
            WHERE oj.sop_cycle_id = sc.id AND oj.status = 'failed'
+             ${visibleJobsFilter}
          ), 0)::integer AS failed_jobs,
          COALESCE((
            SELECT COUNT(*) FROM optimization_jobs oj
            WHERE oj.sop_cycle_id = sc.id AND oj.status = 'completed'
+             ${visibleJobsFilter}
          ), 0)::integer AS completed_jobs
        FROM sop_cycles sc
        WHERE sc.company_id = $1
          AND sc.status <> 'archived'
+         ${visibleCyclesFilter}
          ${filters}
        ORDER BY sc.start_date DESC, sc.created_at DESC`,
       params
@@ -483,6 +504,11 @@ router.delete('/:cycleId/datasets/:datasetId', authenticateToken, async (req, re
 router.get('/:cycleId/zones', authenticateToken, async (req, res) => {
   try {
     const cycleId = parseCycleId(req.params.cycleId);
+    const params = [cycleId, req.user.company_id];
+    const roleScopeFilter = appendTenantScopeFilter(req, params, {
+      division: 'sc.division_id',
+      salesZone: 'fcz.sales_zone_id',
+    });
     const result = await pgPool.query(
       `SELECT
          fcz.*,
@@ -507,8 +533,9 @@ router.get('/:cycleId/zones', authenticateToken, async (req, res) => {
        LEFT JOIN dataset_sources ds ON ds.id = fcz.dataset_source_id
        LEFT JOIN datasets d ON d.id = fcz.dataset_version_id
        WHERE fcz.sop_cycle_id = $1 AND sc.company_id = $2
+         ${roleScopeFilter}
        ORDER BY sz.name`,
-      [cycleId, req.user.company_id]
+      params
     );
     res.json({ zones: result.rows });
   } catch (error) {

@@ -724,6 +724,11 @@ export class OptimizationWorker {
            updated_at = CURRENT_TIMESTAMP
        WHERE status = 'running'
          AND updated_at < $1
+         AND EXISTS (
+           SELECT 1 FROM companies company
+           WHERE company.id = optimization_jobs.company_id
+             AND company.is_active = TRUE
+         )
          AND ($2::int[] IS NULL OR id = ANY($2::int[]))
        RETURNING id`,
       [staleBefore.toISOString(), jobIds]
@@ -741,6 +746,11 @@ export class OptimizationWorker {
         `SELECT pending.id
          FROM optimization_jobs pending
          WHERE pending.status = 'pending'
+           AND EXISTS (
+             SELECT 1 FROM companies company
+             WHERE company.id = pending.company_id
+               AND company.is_active = TRUE
+           )
            AND (
              SELECT COUNT(*)
              FROM optimization_jobs running

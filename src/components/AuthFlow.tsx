@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Button } from './ui/button';
@@ -65,7 +66,7 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
 
     setLoading(true);
     try {
-      const response = await fetch('/api/auth/register', {
+      const response = await apiFetch('/api/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -97,7 +98,7 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
   const handleLogin = async () => {
     setLoading(true);
     try {
-      const response = await fetch('/api/auth/login', {
+      const response = await apiFetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(loginData)
@@ -114,7 +115,7 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
         
         if (result.user.company_id) {
           // User already has a company, get company details
-          const companyResponse = await fetch('/api/auth/company', {
+          const companyResponse = await apiFetch('/api/auth/company', {
             headers: {
               'Authorization': `Bearer ${result.sessionToken}`
             }
@@ -153,7 +154,7 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
     try {
       const sessionToken = localStorage.getItem('sessionToken');
       
-      const response = await fetch('/api/auth/company', {
+      const response = await apiFetch('/api/auth/company', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

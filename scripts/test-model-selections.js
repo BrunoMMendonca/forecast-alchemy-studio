@@ -5,37 +5,109 @@ import { pgPool } from '../src/backend/db.js';
 
 const baseUrl = process.env.API_BASE_URL || `http://localhost:${process.env.PORT || 3001}/api`;
 const sku = `SELECTION-FIXTURE-${crypto.randomUUID()}`;
-let sourceCycleZoneId = null;
-let targetCycleId = null;
 let testSessionToken = null;
+let fixtureCompanyId = null;
 
 try {
-  const fixture = await pgPool.query(
-    `SELECT
-       session.session_token,
-       users.company_id,
-       users.id AS user_id,
-       cycle.id AS cycle_id,
-       cycle.division_id,
-       cycle.frequency,
-       zone.id AS cycle_zone_id,
-       zone.sales_zone_id
-     FROM user_sessions session
-     JOIN users ON users.id = session.user_id
-     JOIN companies company ON company.id = users.company_id
-     JOIN sop_cycles cycle
-       ON cycle.company_id = users.company_id
-      AND cycle.division_id IS NOT NULL
-     JOIN forecast_cycle_zones zone ON zone.sop_cycle_id = cycle.id
-     WHERE session.is_active = TRUE
-       AND session.expires_at > NOW()
-       AND zone.status <> 'excluded'
-     ORDER BY cycle.id DESC, zone.id
-     LIMIT 1`
+  const company = await pgPool.query(
+    `INSERT INTO companies (name, setup_completed)
+     VALUES ($1, TRUE)
+     RETURNING id`,
+    [`Model Selection ${crypto.randomUUID()}`]
   );
-  assert.equal(fixture.rows.length, 1, 'Selection test requires a cycle-zone and active session.');
-  const scope = fixture.rows[0];
-  sourceCycleZoneId = scope.cycle_zone_id;
+  fixtureCompanyId = company.rows[0].id;
+  const user = await pgPool.query(
+    `INSERT INTO users (
+       company_id, username, email, password_hash, is_active, setup_completed
+     ) VALUES ($1, $2, $3, 'test', TRUE, TRUE)
+     RETURNING id`,
+    [
+      fixtureCompanyId,
+      `model_selection_${fixtureCompanyId}`,
+      `model-selection-${fixtureCompanyId}@example.com`,
+    ]
+  );
+  const userId = user.rows[0].id;
+  await pgPool.query(
+    `INSERT INTO user_roles (user_id, company_id, role_type, is_active)
+     VALUES ($1, $2, 'company_admin', TRUE)`,
+    [userId, fixtureCompanyId]
+  );
+  const division = await pgPool.query(
+    `INSERT INTO divisions (company_id, name, is_active, created_by)
+     VALUES ($1, 'Selection Division', TRUE, $2)
+     RETURNING id`,
+    [fixtureCompanyId, userId]
+  );
+  const divisionId = division.rows[0].id;
+  const zone = await pgPool.query(
+    `INSERT INTO sales_zones (company_id, name, is_active, created_by)
+     VALUES ($1, 'Selection Zone', TRUE, $2)
+     RETURNING id`,
+    [fixtureCompanyId, userId]
+  );
+  const salesZoneId = zone.rows[0].id;
+  await pgPool.query(
+    `INSERT INTO division_sales_zones (
+       company_id, division_id, sales_zone_id, assigned_by
+     ) VALUES ($1, $2, $3, $4)`,
+    [fixtureCompanyId, divisionId, salesZoneId, userId]
+  );
+  const source = await pgPool.query(
+    `INSERT INTO dataset_sources (
+       company_id, division_id, sales_zone_id, name, status, created_by
+     ) VALUES ($1, $2, $3, 'Selection Source', 'active', $4)
+     RETURNING id`,
+    [fixtureCompanyId, divisionId, salesZoneId, userId]
+  );
+  const dataset = await pgPool.query(
+    `INSERT INTO datasets (
+       company_id, division_id, sales_zone_id, source_id, version_number,
+       name, file_path, dataset_hash, source_type, metadata, status, created_by
+     ) VALUES (
+       $1, $2, $3, $4, 1, 'Selection Dataset', '/fixtures/selection.csv',
+       $5, 'manual', '{}'::jsonb, 'active', $6
+     )
+     RETURNING id`,
+    [
+      fixtureCompanyId,
+      divisionId,
+      salesZoneId,
+      source.rows[0].id,
+      crypto.randomUUID().replaceAll('-', ''),
+      userId,
+    ]
+  );
+  const cycle = await pgPool.query(
+    `INSERT INTO sop_cycles (
+       company_id, division_id, name, start_date, status, frequency, created_by
+     ) VALUES ($1, $2, 'Source Selection Cycle', '2098-01-01', 'draft', 'monthly', $3)
+     RETURNING id`,
+    [fixtureCompanyId, divisionId, userId]
+  );
+  const cycleZone = await pgPool.query(
+    `INSERT INTO forecast_cycle_zones (
+       company_id, sop_cycle_id, sales_zone_id, dataset_source_id,
+       dataset_version_id, status
+     ) VALUES ($1, $2, $3, $4, $5, 'draft')
+     RETURNING id`,
+    [
+      fixtureCompanyId,
+      cycle.rows[0].id,
+      salesZoneId,
+      source.rows[0].id,
+      dataset.rows[0].id,
+    ]
+  );
+  const scope = {
+    company_id: fixtureCompanyId,
+    user_id: userId,
+    cycle_id: cycle.rows[0].id,
+    division_id: divisionId,
+    frequency: 'monthly',
+    cycle_zone_id: cycleZone.rows[0].id,
+    sales_zone_id: salesZoneId,
+  };
   testSessionToken = jwt.sign(
     { userId: scope.user_id },
     process.env.JWT_SECRET || 'your-secret-key-change-in-production',
@@ -142,7 +214,6 @@ try {
   const createdCycleBody = await createCycleResponse.json();
   assert.equal(createCycleResponse.status, 201, JSON.stringify(createdCycleBody));
   const createdCycle = createdCycleBody.cycle;
-  targetCycleId = createdCycle.id;
   const targetZone = createdCycle.zones.find(
     zone => Number(zone.sales_zone_id) === Number(scope.sales_zone_id)
   );
@@ -166,20 +237,27 @@ try {
 
   console.log('Persistent model-selection and inheritance checks passed.');
 } finally {
-  if (targetCycleId) {
-    await pgPool.query('DELETE FROM sop_cycles WHERE id = $1', [targetCycleId]);
-  }
-  if (sourceCycleZoneId) {
+  if (fixtureCompanyId) {
+    const companyIds = [[fixtureCompanyId]];
+    await pgPool.query('DELETE FROM forecast_model_selection_events WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM forecast_model_selections WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM sop_cycle_extensions WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM forecast_cycle_zones WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM datasets WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM dataset_sources WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM division_sales_zones WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM sop_cycles WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM audit_logs WHERE company_id = ANY($1::int[])', companyIds);
     await pgPool.query(
-      'DELETE FROM forecast_model_selections WHERE cycle_zone_id = $1 AND sku_code = $2',
-      [sourceCycleZoneId, sku]
+      `DELETE FROM user_sessions
+       WHERE user_id IN (SELECT id FROM users WHERE company_id = ANY($1::int[]))`,
+      companyIds
     );
-  }
-  if (testSessionToken) {
-    await pgPool.query(
-      'DELETE FROM user_sessions WHERE session_token = $1',
-      [testSessionToken]
-    );
+    await pgPool.query('DELETE FROM user_roles WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM users WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM sales_zones WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM divisions WHERE company_id = ANY($1::int[])', companyIds);
+    await pgPool.query('DELETE FROM companies WHERE id = ANY($1::int[])', companyIds);
   }
   await pgPool.end();
 }

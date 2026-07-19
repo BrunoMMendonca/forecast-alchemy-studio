@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useMemo } from 'react';
 import {
   Dialog,
@@ -359,7 +360,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
     setClearingCompleted(true);
     try {
       const sessionToken = localStorage.getItem('sessionToken');
-      const response = await fetch('/api/jobs/clear-completed', { 
+      const response = await apiFetch('/api/jobs/clear-completed', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -394,7 +395,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
       setResettingAll(true);
       try {
         const sessionToken = localStorage.getItem('sessionToken');
-        const response = await fetch('/api/jobs/reset', { 
+        const response = await apiFetch('/api/jobs/reset', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

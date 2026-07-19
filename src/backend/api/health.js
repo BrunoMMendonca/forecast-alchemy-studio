@@ -1,6 +1,7 @@
 import express from 'express';
 import { pgPool } from '../db.js';
 import { collectOperationalMetrics, renderPrometheusMetrics } from '../monitoring.js';
+import { authenticateToken, requireSuperAdmin } from '../auth.js';
 
 const router = express.Router();
 
@@ -8,9 +9,7 @@ const router = express.Router();
 router.get('/health/live', (req, res) => {
   res.json({
     status: 'alive',
-    timestamp: new Date().toISOString(),
-    uptimeSeconds: process.uptime(),
-    version: process.env.npm_package_version || '1.0.0'
+    timestamp: new Date().toISOString()
   });
 });
 
@@ -21,13 +20,7 @@ router.get('/health/ready', async (req, res) => {
     const body = {
       status: metrics.ready ? 'ready' : 'not_ready',
       timestamp: new Date().toISOString(),
-      database: 'connected',
-      workers: metrics.workers,
-      queue: {
-        pending: metrics.queueDepth.pending,
-        running: metrics.queueDepth.running,
-        staleLeases: metrics.staleLeases,
-      }
+      database: 'connected'
     };
     res.status(metrics.ready ? 200 : 503).json(body);
   } catch (error) {
@@ -35,8 +28,7 @@ router.get('/health/ready', async (req, res) => {
     res.status(503).json({
       status: 'not_ready',
       timestamp: new Date().toISOString(),
-      database: 'disconnected',
-      error: error.message
+      database: 'disconnected'
     });
   }
 });
@@ -46,21 +38,24 @@ router.get('/health', async (req, res) => {
     await pgPool.query('SELECT 1');
     res.json({
       status: 'healthy',
-      timestamp: new Date().toISOString(),
-      database: 'connected',
-      version: process.env.npm_package_version || '1.0.0'
+      timestamp: new Date().toISOString()
     });
   } catch (error) {
     res.status(503).json({
       status: 'unhealthy',
-      timestamp: new Date().toISOString(),
-      database: 'disconnected',
-      error: error.message
+      timestamp: new Date().toISOString()
     });
   }
 });
 
-router.get('/metrics', async (req, res) => {
+const protectMetrics = (req, res, next) => {
+  const configuredToken = process.env.MONITORING_BEARER_TOKEN;
+  const authorization = req.headers.authorization || '';
+  if (configuredToken && authorization === `Bearer ${configuredToken}`) return next();
+  return authenticateToken(req, res, () => requireSuperAdmin(req, res, next));
+};
+
+router.get('/metrics', protectMetrics, async (req, res) => {
   try {
     const metrics = await collectOperationalMetrics();
     res.type('text/plain; version=0.0.4').send(renderPrometheusMetrics(metrics));
@@ -71,7 +66,12 @@ router.get('/metrics', async (req, res) => {
 });
 
 // Database schema endpoint
-router.get('/schema', async (req, res) => {
+router.get('/schema', (req, res, next) => {
+  if (process.env.ENABLE_SCHEMA_ENDPOINT !== 'true') {
+    return res.status(404).json({ error: 'Schema inspection is disabled.' });
+  }
+  return authenticateToken(req, res, () => requireSuperAdmin(req, res, next));
+}, async (req, res) => {
   try {
     const tables = [
       'users', 'companies', 'divisions', 'sales_zones', 'division_sales_zones', 'datasets',

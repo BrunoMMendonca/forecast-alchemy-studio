@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { lazy, useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -6,6 +7,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { OptimizationStatusProvider } from '@/contexts/OptimizationStatusContext';
 import { LazyRouteBoundary } from '@/components/LazyRouteBoundary';
+import { SupportModeBanner } from '@/components/admin/SupportModeBanner';
 import { create } from 'zustand';
 
 const Index = lazy(() => import('@/pages/Index'));
@@ -15,6 +17,8 @@ const ForecastPage = lazy(() => import('@/pages/ForecastPage'));
 const NotFound = lazy(() => import('@/pages/NotFound'));
 const AuthFlow = lazy(() => import('@/components/AuthFlow'));
 const SetupWizard = lazy(() => import('@/components/SetupWizard/SetupWizard'));
+const InvitationAcceptPage = lazy(() => import('@/pages/InvitationAcceptPage'));
+const AdminPortal = lazy(() => import('@/pages/admin/AdminPortal'));
 const MainLayout = lazy(() =>
   import('@/components/MainLayout').then(module => ({ default: module.MainLayout }))
 );
@@ -47,24 +51,17 @@ const AuthGuard: React.FC<{ isAuthenticated: boolean; children: React.ReactNode 
 
 // AdminGuard ensures only admin users can access setup
 const AdminGuard: React.FC<{ user: any; children: React.ReactNode }> = ({ user, children }) => {
-  console.log('🔍 [AdminGuard] Checking admin access');
-  console.log('🔍 [AdminGuard] User:', user);
-  console.log('🔍 [AdminGuard] User roles:', user?.roles);
-  
   const isAdmin = user?.is_super_admin || user?.roles?.some((role: any) =>
     role.role_type === 'company_admin' || role.role_type === 'division_admin'
   );
-  
-  console.log('🔍 [AdminGuard] Is admin:', isAdmin);
-  
   if (!isAdmin) {
-    console.log('🔍 [AdminGuard] Access denied - redirecting to /forecast');
     return <Navigate to="/forecast" replace />;
   }
-  
-  console.log('🔍 [AdminGuard] Access granted - rendering children');
   return <>{children}</>;
 };
+
+const SuperAdminGuard: React.FC<{ user: any; children: React.ReactNode }> = ({ user, children }) =>
+  user?.is_super_admin ? <>{children}</> : <Navigate to="/forecast" replace />;
 
 // ForecastGuard ensures setup is complete before allowing access
 const ForecastGuard: React.FC<{ 
@@ -124,7 +121,7 @@ const App = () => {
       const sessionToken = localStorage.getItem('sessionToken');
       if (!sessionToken) return;
 
-      const response = await fetch('/api/auth/setup/status', {
+      const response = await apiFetch('/api/auth/setup/status', {
         headers: {
           'Authorization': `Bearer ${sessionToken}`
         }
@@ -151,7 +148,7 @@ const App = () => {
         return;
       }
 
-      const response = await fetch('/api/auth/me', {
+      const response = await apiFetch('/api/auth/me', {
         headers: {
           'Authorization': `Bearer ${sessionToken}`
         }
@@ -163,7 +160,7 @@ const App = () => {
         
         // Check if user has a company
         if (result.user.company_id) {
-          const companyResponse = await fetch('/api/auth/company', {
+          const companyResponse = await apiFetch('/api/auth/company', {
             headers: {
               'Authorization': `Bearer ${sessionToken}`
             }
@@ -201,7 +198,9 @@ const App = () => {
     // Check setup status and navigate accordingly
     try {
       const setupResult = await refreshSetupStatus();
-      if (user?.is_super_admin || !setupResult.setupRequired) {
+      if (user?.is_super_admin) {
+        window.location.href = '/admin';
+      } else if (!setupResult.setupRequired) {
         window.location.href = '/forecast';
       } else {
         // Setup is required, navigate to setup wizard
@@ -232,18 +231,28 @@ const App = () => {
           <Toaster />
           <Sonner />
           <BrowserRouter>
+            <SupportModeBanner />
             <LazyRouteBoundary>
               <Routes>
               {/* Public routes */}
               <Route path="/" element={<Index />} />
               <Route path="/onboarding" element={<OnboardingPage />} />
+              <Route path="/invite/:token" element={<InvitationAcceptPage />} />
               
               {/* Authentication routes */}
               <Route path="/login" element={
-                isAuthenticated ? <Navigate to={user?.is_super_admin || !setupRequired ? "/forecast" : "/setup"} replace /> : <AuthFlow onAuthComplete={handleAuthComplete} />
+                isAuthenticated ? <Navigate to={user?.is_super_admin ? "/admin" : !setupRequired ? "/forecast" : "/setup"} replace /> : <AuthFlow onAuthComplete={handleAuthComplete} />
               } />
               <Route path="/register" element={
-                isAuthenticated ? <Navigate to={user?.is_super_admin || !setupRequired ? "/forecast" : "/setup"} replace /> : <RegisterPage />
+                isAuthenticated ? <Navigate to={user?.is_super_admin ? "/admin" : !setupRequired ? "/forecast" : "/setup"} replace /> : <RegisterPage />
+              } />
+
+              <Route path="/admin/*" element={
+                <AuthGuard isAuthenticated={isAuthenticated}>
+                  <SuperAdminGuard user={user}>
+                    <AdminPortal user={user} />
+                  </SuperAdminGuard>
+                </AuthGuard>
               } />
               
               {/* Setup wizard - requires authentication and admin role */}

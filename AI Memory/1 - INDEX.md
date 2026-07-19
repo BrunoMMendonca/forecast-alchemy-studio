@@ -36,6 +36,9 @@
 - **Performance & Scalability Strategy.md**  
   Outlines the backend-powered architecture for handling performance-intensive tasks, focusing on offloading model optimization to backend workers, persistent job queues, and UI state synchronization to ensure scalability and a responsive user experience.
 
+- **Platform Admin Portal.md**
+  Defines the platform-only admin control plane, management-by-exception experience, scoped tenant role matrix, audited support sessions, suspension semantics, admin APIs, operational hardening, and release verification.
+
 - **Project Goals.md**  
   Describes the high-level goals and vision for the project, targeting a collaborative, multi-tenant SaaS platform for business analysts and planners, with pillars of accuracy, usability, collaboration, and performance.
 
@@ -110,4 +113,4 @@
   Documents the complete migration from "single source of truth" pattern with prop drilling to Zustand-based store architecture with automatic reactivity. **Covers the implementation of multiple domain-specific stores (Model UI Store, SKU Store, Forecast Results Store), store integration patterns, component subscription patterns, debugging tools, performance optimizations, and the benefits of centralized state management.**
 
 - **Known Issues & Gotchas.md**  
-  (Placeholder) For recurring issues, troubleshooting tips, and backend/frontend gotchas. Add details as needed. 
+  (Placeholder) For recurring issues, troubleshooting tips, and backend/frontend gotchas. Add details as needed.

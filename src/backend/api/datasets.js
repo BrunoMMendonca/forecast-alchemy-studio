@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { authenticateToken } from '../auth.js';
+import { appendTenantScopeFilter, authenticateToken } from '../auth.js';
 import {
   detectColumnRoles,
   inferDateFrequency,
@@ -690,6 +690,11 @@ router.get('/detect-existing-data', authenticateToken, async (req, res) => {
     }
     
     // Get datasets for the company
+    const datasetsParams = [companyId];
+    const roleScopeFilter = appendTenantScopeFilter(req, datasetsParams, {
+      division: 'd.division_id',
+      salesZone: 'd.sales_zone_id',
+    });
     const datasetsQuery = `
       SELECT 
         d.id,
@@ -711,10 +716,11 @@ router.get('/detect-existing-data', authenticateToken, async (req, res) => {
       LEFT JOIN divisions div ON div.id = d.division_id
       WHERE d.company_id = $1
         AND d.status <> 'deleted'
+        ${roleScopeFilter}
       ORDER BY d.uploaded_at DESC
     `;
     
-    const datasetsResult = await pgPool.query(datasetsQuery, [companyId]);
+    const datasetsResult = await pgPool.query(datasetsQuery, datasetsParams);
     console.log(`[detect-existing-data] Found ${datasetsResult.rows.length} datasets`);
     
     const datasets = datasetsResult.rows.map(row => {

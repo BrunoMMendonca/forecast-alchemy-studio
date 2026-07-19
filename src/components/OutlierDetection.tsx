@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -292,7 +293,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
       let existingOperations: CleaningOperation[] = [];
       if (canonicalDatasetId) {
         try {
-          const response = await fetch(
+          const response = await apiFetch(
             `/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`,
             { headers: getAuthHeaders() }
           );
@@ -319,7 +320,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
             hasCleaningMetadata: !!cleaningMetadata
           });
           
-          const response = await fetch('/api/save-cleaned-data', {
+          const response = await apiFetch('/api/save-cleaned-data', {
             method: 'POST',
             headers: getAuthHeaders(true),
             body: JSON.stringify({ 
@@ -469,7 +470,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
     let existingOperations: CleaningOperation[] = [];
     if (canonicalDatasetId) {
       try {
-        const response = await fetch(
+        const response = await apiFetch(
           `/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`,
           { headers: getAuthHeaders() }
         );
@@ -508,7 +509,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
         hasCleaningMetadata: !!cleaningMetadata
       });
 
-      const response = await fetch('/api/save-cleaned-data', {
+      const response = await apiFetch('/api/save-cleaned-data', {
         method: 'POST',
         headers: getAuthHeaders(true),
         body: JSON.stringify({ 
@@ -600,7 +601,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
     let existingOperations: CleaningOperation[] = [];
     if (canonicalDatasetId) {
       try {
-        const response = await fetch(
+        const response = await apiFetch(
           `/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`,
           { headers: getAuthHeaders() }
         );
@@ -633,7 +634,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
         return;
       }
 
-      const response = await fetch('/api/save-cleaned-data', {
+      const response = await apiFetch('/api/save-cleaned-data', {
         method: 'POST',
         headers: getAuthHeaders(true),
         body: JSON.stringify({ 

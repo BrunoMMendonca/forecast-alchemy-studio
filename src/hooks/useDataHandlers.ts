@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { useCallback, useState, useMemo } from 'react';
 import { ForecastResult } from '@/types/forecast';
 import { useToast } from '@/hooks/use-toast';
@@ -172,7 +173,7 @@ export const useDataHandlers = ({
           
       try {
         const sessionToken = localStorage.getItem('sessionToken');
-        const response = await fetch('/api/jobs', {
+        const response = await apiFetch('/api/jobs', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -278,7 +279,7 @@ export const useDataHandlers = ({
       if (result.datasetId) {
         try {
           const sessionToken = localStorage.getItem('sessionToken');
-          const response = await fetch(
+          const response = await apiFetch(
             `/api/load-processed-data?datasetId=${result.datasetId}`,
             {
               headers: sessionToken
@@ -351,7 +352,7 @@ export const useDataHandlers = ({
       const canonicalDatasetId = processedDataInfo?.datasetId || datasetId;
       if (!canonicalDatasetId || validSKUs.length === 0) return;
       const token = localStorage.getItem('sessionToken');
-      await fetch(`/api/datasets/${canonicalDatasetId}`, {
+      await apiFetch(`/api/datasets/${canonicalDatasetId}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -379,7 +380,7 @@ export const useDataHandlers = ({
       const canonicalDatasetId = processedDataInfo?.datasetId || datasetId;
       if (!canonicalDatasetId || !sku) return;
       const token = localStorage.getItem('sessionToken');
-      await fetch(`/api/datasets/${canonicalDatasetId}`, {
+      await apiFetch(`/api/datasets/${canonicalDatasetId}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',

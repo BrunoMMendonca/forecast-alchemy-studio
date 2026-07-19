@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { GlobalSettings } from '@/types/globalSettings';
 import { DEFAULT_BUSINESS_CONTEXT } from '@/types/businessContext';
 
@@ -34,7 +35,7 @@ export async function getBackendSettings(): Promise<Partial<GlobalSettings>> {
       headers['Authorization'] = `Bearer ${sessionToken}`;
     }
 
-    const response = await fetch('/api/settings', { headers });
+    const response = await apiFetch('/api/settings', { headers });
     if (response.ok) {
       const backendSettings = await response.json();
       
@@ -75,7 +76,7 @@ export async function saveBackendSettings(settings: Partial<GlobalSettings>): Pr
       headers['Authorization'] = `Bearer ${sessionToken}`;
     }
 
-    const response = await fetch('/api/settings', {
+    const response = await apiFetch('/api/settings', {
       method: 'POST',
       headers,
       body: JSON.stringify(backendSettings),
@@ -147,7 +148,7 @@ export async function fetchModelMetadata() {
     headers['Authorization'] = `Bearer ${sessionToken}`;
   }
 
-  const response = await fetch('/api/models', { headers });
+  const response = await apiFetch('/api/models', { headers });
   if (!response.ok) throw new Error('Failed to fetch model metadata');
   return response.json();
 } 

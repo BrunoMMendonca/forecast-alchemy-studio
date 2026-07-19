@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -1588,7 +1589,7 @@ const CsvImportStep: React.FC<CsvImportStepProps> = ({
                       }));
                                         
                     // Save to database
-                    const response = await fetch('/api/field-mappings/debug-save', {
+                    const response = await apiFetch('/api/field-mappings/debug-save', {
                       method: 'POST',
                       headers: {
                         'Content-Type': 'application/json',

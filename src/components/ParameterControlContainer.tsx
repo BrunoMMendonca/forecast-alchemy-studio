@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Settings } from 'lucide-react';
@@ -56,7 +57,7 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
     if (!cycleZoneId || !selectedSKU) return;
     const token = localStorage.getItem('sessionToken');
     if (!token) return;
-    const response = await fetch(
+    const response = await apiFetch(
       `/api/forecast/selections/${cycleZoneId}/${encodeURIComponent(selectedSKU)}`,
       {
         method: 'PUT',
@@ -85,7 +86,7 @@ export const ParameterControlContainer: React.FC<ParameterControlContainerProps>
     const token = localStorage.getItem('sessionToken');
     if (!token) return;
     let cancelled = false;
-    fetch(
+    apiFetch(
       `/api/forecast/selections?cycleZoneId=${cycleZoneId}&sku=${encodeURIComponent(selectedSKU)}`,
       { headers: { Authorization: `Bearer ${token}` } }
     )

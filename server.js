@@ -7,12 +7,18 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 // import { db } from './src/backend/db.js'; // No longer needed, removed SQLite
 import apiRoutes from './src/backend/api/index.js';
-import fieldMappingRoutes from './src/backend/fieldMappingRoutes.js';
-import fieldDefinitionRoutes from './src/backend/fieldDefinitionRoutes.js';
 import fs from 'fs';
 import multer from 'multer';
+import crypto from 'crypto';
+import Papa from 'papaparse';
 // import { runWorker } from './src/backend/worker.js'; // This is incorrect for the worker model
-import { authenticateToken } from './src/backend/auth.js';
+import {
+  authenticateToken,
+  enforceTenantRole,
+  requireCompanyAdmin,
+  resolveTenantContext,
+} from './src/backend/auth.js';
+import { auditSupportMutation } from './src/backend/adminAudit.js';
 import { Pool } from 'pg';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -26,6 +32,11 @@ const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+app.use((req, res, next) => {
+  req.requestId = crypto.randomUUID();
+  res.setHeader('X-Request-Id', req.requestId);
+  next();
+});
 
 // Serve static files from the React app
 app.use(express.static(path.join(__dirname, 'src')));
@@ -45,6 +56,10 @@ const upload = multer({
   limits: {
     fileSize: 50 * 1024 * 1024, // 50MB limit
   },
+});
+const setupUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 },
 });
 
 // Helper to discard old files with the same hash
@@ -73,7 +88,7 @@ function getDatasetFileName(baseName, hash, type, ext, discarded = false) {
 }
 
 // Save original CSV (multipart/form-data)
-app.post('/api/save-original-csv', upload.single('file'), (req, res) => {
+app.post('/api/save-original-csv', authenticateToken, resolveTenantContext, enforceTenantRole, auditSupportMutation, upload.single('file'), (req, res) => {
   const { baseName, hash } = req.body;
   if (!baseName || !hash || !req.file) {
     return res.status(400).json({ error: 'Missing baseName, hash, or file' });
@@ -90,7 +105,7 @@ app.post('/api/save-original-csv', upload.single('file'), (req, res) => {
 });
 
 // Save processed data (JSON)
-app.post('/api/save-processed-data', (req, res) => {
+app.post('/api/save-processed-data', authenticateToken, resolveTenantContext, enforceTenantRole, auditSupportMutation, (req, res) => {
   const { baseName, hash, processedData } = req.body;
   if (!baseName || !hash || !processedData) {
     return res.status(400).json({ error: 'Missing baseName, hash, or processedData' });
@@ -115,7 +130,7 @@ app.post('/api/save-processed-data', (req, res) => {
 // This endpoint was removed to avoid conflicts with the new database-based approach
 
 // Setup CSV upload and mapping routes
-app.post('/api/setup/csv/upload', authenticateToken, (req, res) => {
+app.post('/api/setup/csv/upload', authenticateToken, resolveTenantContext, auditSupportMutation, requireCompanyAdmin(), setupUpload.single('file'), (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ error: 'No CSV file uploaded' });
@@ -125,7 +140,6 @@ app.post('/api/setup/csv/upload', authenticateToken, (req, res) => {
     const csvData = req.file.buffer.toString('utf8');
     
     // Parse CSV data
-    const Papa = require('papaparse');
     const result = Papa.parse(csvData, { header: true, skipEmptyLines: true });
     
     if (result.errors.length > 0) {
@@ -155,7 +169,7 @@ app.post('/api/setup/csv/upload', authenticateToken, (req, res) => {
   }
 });
 
-app.post('/api/setup/csv/map', authenticateToken, (req, res) => {
+app.post('/api/setup/csv/map', authenticateToken, resolveTenantContext, auditSupportMutation, requireCompanyAdmin(), (req, res) => {
   try {
     const { divisionColumn, clusterColumn } = req.body;
     
@@ -186,7 +200,7 @@ app.post('/api/setup/csv/map', authenticateToken, (req, res) => {
   }
 });
 
-app.post('/api/setup/csv/extract', authenticateToken, (req, res) => {
+app.post('/api/setup/csv/extract', authenticateToken, resolveTenantContext, auditSupportMutation, requireCompanyAdmin(), (req, res) => {
   try {
     const { csvData, csvMapping } = req.body;
     
@@ -246,12 +260,6 @@ if (mode === 'api') {
   // Mount the API routes
   app.use('/api', apiRoutes);
   
-  // Mount the field mapping routes
-  app.use('/api/field-mappings', fieldMappingRoutes);
-
-  // Mount the field definition routes
-  app.use('/api/field-definitions', fieldDefinitionRoutes);
-
   app.use('/api', (req, res) => {
     res.status(404).json({
       error: 'API route not found',

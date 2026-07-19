@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarDays, CheckCircle2, Copy, Loader2, MinusCircle, Plus, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -77,7 +78,7 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
     setLoading(true);
     setLoadError('');
     try {
-      const response = await fetch(`/api/sop-cycles?divisionId=${divisionId}`, {
+      const response = await apiFetch(`/api/sop-cycles?divisionId=${divisionId}`, {
         headers: authHeaders(),
       });
       if (!response.ok) throw new Error('Could not load forecast cycles.');
@@ -125,7 +126,7 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
     setSaving(true);
     try {
       const cycleName = name.trim() || defaultCycleName(frequency, startDate);
-      const response = await fetch('/api/sop-cycles', {
+      const response = await apiFetch('/api/sop-cycles', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({

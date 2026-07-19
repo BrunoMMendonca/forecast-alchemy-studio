@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
@@ -140,7 +141,7 @@ export const UploadStep: React.FC<UploadStepProps> = ({
 
   const handleEditSave = async (dataset: any) => {
     setSaving(true);
-    await fetch('/api/save-dataset-name', {
+    await apiFetch('/api/save-dataset-name', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ datasetId: dataset.id, name: editName })
@@ -161,7 +162,7 @@ export const UploadStep: React.FC<UploadStepProps> = ({
 
   const handleFrequencyChange = async (dataset: any, value: string) => {
     setManualFrequency(prev => ({ ...prev, [dataset.id]: value }));
-    await fetch('/api/update-dataset-frequency', {
+    await apiFetch('/api/update-dataset-frequency', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ datasetId: dataset.id, frequency: value })
@@ -170,7 +171,7 @@ export const UploadStep: React.FC<UploadStepProps> = ({
   };
 
   const handleAutoDetectFrequency = async (dataset: any) => {
-    await fetch('/api/auto-detect-dataset-frequency', {
+    await apiFetch('/api/auto-detect-dataset-frequency', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ datasetId: dataset.id })
@@ -232,7 +233,7 @@ export const UploadStep: React.FC<UploadStepProps> = ({
     try {
       console.log(`[DELETE] Attempting to delete dataset: "${datasetName}" (ID: ${dataset.id})`);
       
-      const response = await fetch(`/api/datasets/${dataset.id}`, {
+      const response = await apiFetch(`/api/datasets/${dataset.id}`, {
         method: 'DELETE',
         headers: { 
           'Content-Type': 'application/json',

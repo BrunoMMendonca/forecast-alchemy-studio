@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 // Refactored Setup Wizard Store - EXACT INTERFACE MATCH
 // Uses new architecture patterns behind the scenes while maintaining 100% compatibility
 
@@ -1219,7 +1220,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     set({ isLoadingCompany: true });
     
     try {
-      const response = await fetch('/api/auth/company', {
+      const response = await apiFetch('/api/auth/company', {
         headers: {
           'Authorization': `Bearer ${getSessionToken()}`,
           'Content-Type': 'application/json'
@@ -1281,7 +1282,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
         return;
       }
       
-      const response = await fetch(`/api/divisions?companyId=${companyId}`, {
+      const response = await apiFetch(`/api/divisions?companyId=${companyId}`, {
         headers: {
           'Authorization': `Bearer ${getSessionToken()}`,
           'Content-Type': 'application/json'
@@ -1342,7 +1343,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
         return;
       }
       
-      const response = await fetch('/api/sales-zones', {
+      const response = await apiFetch('/api/sales-zones', {
         headers: {
           'Authorization': `Bearer ${getSessionToken()}`,
           'Content-Type': 'application/json'
@@ -1400,7 +1401,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     if (!sessionToken) return;
     set({ isLoadingSopCycleConfigs: true });
     try {
-      const response = await fetch('/api/planning-cadence-configs', {
+      const response = await apiFetch('/api/planning-cadence-configs', {
         headers: { Authorization: `Bearer ${sessionToken}` },
       });
       if (!response.ok) {
@@ -1452,7 +1453,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     if (!sessionToken) return;
     
     try {
-      const response = await fetch('/api/auth/setup/status', {
+      const response = await apiFetch('/api/auth/setup/status', {
         headers: { 'Authorization': `Bearer ${sessionToken}` }
       });
       
@@ -1472,7 +1473,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     if (!sessionToken) return;
     
     try {
-      const response = await fetch('/api/organization-structure-config', {
+      const response = await apiFetch('/api/organization-structure-config', {
         headers: { 'Authorization': `Bearer ${sessionToken}` }
       });
       
@@ -1559,7 +1560,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
         return;
       }
 
-      const response = await fetch(`/api/field-mappings?companyId=${company.id}`, {
+      const response = await apiFetch(`/api/field-mappings?companyId=${company.id}`, {
         headers: { 'Authorization': `Bearer ${sessionToken}` }
       });
 
@@ -1899,7 +1900,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     }
 
     try {
-      const response = await fetch('/api/process-manual-import', {
+      const response = await apiFetch('/api/process-manual-import', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${sessionToken}`,
@@ -1962,7 +1963,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     }
 
     try {
-      const response = await fetch('/api/setup/finalize', {
+      const response = await apiFetch('/api/setup/finalize', {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${sessionToken}`,
@@ -2011,7 +2012,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
       return { success: false, error: 'Company name is required before autosave can begin.' };
     }
     try {
-      const response = await fetch('/api/setup/finalize', {
+      const response = await apiFetch('/api/setup/finalize', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${sessionToken}`,

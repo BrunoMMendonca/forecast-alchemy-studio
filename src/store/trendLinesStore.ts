@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
@@ -42,11 +43,7 @@ interface TrendLinesStore {
 
 // Get the correct API base URL
 const getApiBaseUrl = () => {
-  // Check if we're in development mode
-  if (import.meta.env.DEV) {
-    return 'http://localhost:3001'; // Backend server port
-  }
-  return ''; // Use relative URLs in production
+  return '';
 };
 
 export const useTrendLinesStore = create<TrendLinesStore>()(
@@ -72,7 +69,7 @@ export const useTrendLinesStore = create<TrendLinesStore>()(
           console.log('[TrendLinesStore] New trend line with ID:', newTrendLine.id);
 
           // Save to backend
-          const response = await fetch(`${getApiBaseUrl()}/api/trend-lines`, {
+          const response = await apiFetch(`${getApiBaseUrl()}/api/trend-lines`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(newTrendLine),
@@ -112,7 +109,7 @@ export const useTrendLinesStore = create<TrendLinesStore>()(
           set({ isLoading: true, error: null });
           
           // Delete from backend
-          const response = await fetch(`${getApiBaseUrl()}/api/trend-lines/${id}`, {
+          const response = await apiFetch(`${getApiBaseUrl()}/api/trend-lines/${id}`, {
             method: 'DELETE',
           });
 
@@ -154,7 +151,7 @@ export const useTrendLinesStore = create<TrendLinesStore>()(
           if (sku) params.append('sku', sku);
 
           // Delete from backend
-          const response = await fetch(`${getApiBaseUrl()}/api/trend-lines?${params.toString()}`, {
+          const response = await apiFetch(`${getApiBaseUrl()}/api/trend-lines?${params.toString()}`, {
             method: 'DELETE',
           });
 
@@ -204,7 +201,7 @@ export const useTrendLinesStore = create<TrendLinesStore>()(
           const url = `${getApiBaseUrl()}/api/trend-lines?${params.toString()}`;
           console.log('[TrendLinesStore] Making request to:', url);
           
-          const response = await fetch(url);
+          const response = await apiFetch(url);
 
           console.log('[TrendLinesStore] Load response status:', response.status);
           console.log('[TrendLinesStore] Load response headers:', Object.fromEntries(response.headers.entries()));
@@ -309,4 +306,4 @@ export const useTrendLinesStore = create<TrendLinesStore>()(
       }),
     }
   )
-); 
+);

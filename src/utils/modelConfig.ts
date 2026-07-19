@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React from 'react';
 import { Calculator, TrendingUp, Target, Calendar, Activity, BarChart3, ArrowRight } from 'lucide-react';
 import { ModelConfig } from '@/types/forecast';
@@ -66,7 +67,7 @@ import { ModelConfig } from '@/types/forecast';
 // ];
 
 export async function fetchAvailableModels(seasonalPeriod = 12): Promise<any[]> {
-  const res = await fetch(`/api/models?seasonalPeriod=${seasonalPeriod}`, {
+  const res = await apiFetch(`/api/models?seasonalPeriod=${seasonalPeriod}`, {
     headers: getModelApiHeaders()
   });
   if (!res.ok) {
@@ -78,7 +79,7 @@ export async function fetchAvailableModels(seasonalPeriod = 12): Promise<any[]> 
 }
 
 export async function fetchModelRequirements(seasonalPeriod = 12): Promise<Record<string, any>> {
-  const res = await fetch(`/api/models/data-requirements?seasonalPeriod=${seasonalPeriod}`, {
+  const res = await apiFetch(`/api/models/data-requirements?seasonalPeriod=${seasonalPeriod}`, {
     headers: getModelApiHeaders()
   });
   if (!res.ok) {

@@ -83,7 +83,13 @@ try {
   assert.equal(readyResponse.status, 200);
   assert.equal((await readyResponse.json()).status, 'ready');
 
-  const metricsResponse = await fetch(`${baseUrl}/metrics`);
+  const monitoringToken = process.env.MONITORING_BEARER_TOKEN;
+  assert(monitoringToken, 'MONITORING_BEARER_TOKEN is required for the metrics test.');
+  const deniedMetricsResponse = await fetch(`${baseUrl}/metrics`);
+  assert.equal(deniedMetricsResponse.status, 401);
+  const metricsResponse = await fetch(`${baseUrl}/metrics`, {
+    headers: { Authorization: `Bearer ${monitoringToken}` },
+  });
   assert.equal(metricsResponse.status, 200);
   assert.match(metricsResponse.headers.get('content-type') || '', /text\/plain/);
   assert.match(await metricsResponse.text(), /forecast_queue_depth/);

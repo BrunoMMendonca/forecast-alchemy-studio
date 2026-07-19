@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
@@ -79,7 +80,7 @@ const SetupWizard: React.FC = () => {
       const sessionToken = localStorage.getItem('sessionToken');
       if (!sessionToken) return;
       try {
-        const response = await fetch('/api/auth/me', {
+        const response = await apiFetch('/api/auth/me', {
           headers: { Authorization: `Bearer ${sessionToken}` }
         });
         if (response.ok) {

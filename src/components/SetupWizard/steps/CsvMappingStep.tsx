@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -156,7 +157,7 @@ const CsvMappingStep: React.FC<CsvMappingStepProps> = ({ onNext, onBack }) => {
   const generatePreview = async (csvText: string) => {
     setPreviewLoading(true);
     try {
-      const response = await fetch('/api/generate-preview', {
+      const response = await apiFetch('/api/generate-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 

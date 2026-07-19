@@ -1,34 +1,70 @@
 import express from 'express';
-import { Pool } from 'pg';
 import { authenticateToken } from './auth.js';
+import { pgPool as pool } from './db.js';
 
 const router = express.Router();
 
-// Database connection
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL || 'postgresql://localhost:5432/forecast_alchemy',
+router.use(authenticateToken, (req, res, next) => {
+  const effectiveCompanyId = Number(req.user?.company_id);
+  const suppliedCompanyIds = [
+    req.query?.companyId,
+    req.body?.companyId,
+    req.params?.companyId,
+    ...(Array.isArray(req.body?.mappings)
+      ? req.body.mappings.map(mapping => mapping?.companyId)
+      : []),
+  ].filter(value => value !== undefined && value !== null && value !== '');
+  if (!effectiveCompanyId) {
+    return res.status(403).json({ error: 'A server-derived company context is required.' });
+  }
+  if (suppliedCompanyIds.some(value => Number(value) !== effectiveCompanyId)) {
+    return res.status(403).json({
+      error: 'The supplied company does not match the authenticated tenant.',
+      code: 'TENANT_SCOPE_DENIED',
+    });
+  }
+  return next();
 });
+
+const mappingScopeBelongsToCompany = async (
+  queryable,
+  companyId,
+  fieldDefId,
+  divisionId
+) => {
+  const result = await queryable.query(
+    `SELECT
+       EXISTS (
+         SELECT 1 FROM aggregatable_field_defs
+         WHERE id = $2 AND company_id = $1
+       ) AS field_definition_matches,
+       ($3::integer IS NULL OR EXISTS (
+         SELECT 1 FROM divisions WHERE id = $3 AND company_id = $1
+       )) AS division_matches`,
+    [companyId, fieldDefId, divisionId || null]
+  );
+  return result.rows[0]?.field_definition_matches
+    && result.rows[0]?.division_matches;
+};
+
+const divisionBelongsToCompany = async (queryable, companyId, divisionId) => {
+  if (!divisionId) return true;
+  const result = await queryable.query(
+    'SELECT 1 FROM divisions WHERE id = $1 AND company_id = $2',
+    [divisionId, companyId]
+  );
+  return result.rowCount > 0;
+};
 
 // Get all field mappings for a company (query parameter format)
 router.get('/', authenticateToken, async (req, res) => {
   const { companyId, divisionId } = req.query;
-  const userId = req.user.id;
 
   if (!companyId) {
     return res.status(400).json({ error: 'Company ID is required' });
   }
 
   try {
-    // Verify user has access to this company
-    const userCheck = await pool.query(
-      'SELECT company_id FROM users WHERE id = $1',
-      [userId]
-    );
-
-    if (userCheck.rows[0].company_id !== parseInt(companyId)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
     let query = `
       SELECT 
         fm.id,
@@ -70,19 +106,8 @@ router.get('/', authenticateToken, async (req, res) => {
 router.get('/company/:companyId', authenticateToken, async (req, res) => {
   const { companyId } = req.params;
   const { divisionId } = req.query;
-  const userId = req.user.id;
 
   try {
-    // Verify user has access to this company
-    const userCheck = await pool.query(
-      'SELECT company_id FROM users WHERE id = $1',
-      [userId]
-    );
-
-    if (userCheck.rows[0].company_id !== parseInt(companyId)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
     let query = `
       SELECT 
         fm.id,
@@ -126,16 +151,14 @@ router.post('/', authenticateToken, async (req, res) => {
   const userId = req.user.id;
 
   try {
-    // Verify user has access to this company
-    const userCheck = await pool.query(
-      'SELECT company_id FROM users WHERE id = $1',
-      [userId]
-    );
-
-    if (userCheck.rows[0].company_id !== parseInt(companyId)) {
-      return res.status(403).json({ error: 'Access denied' });
+    if (!await mappingScopeBelongsToCompany(
+      pool,
+      Number(companyId),
+      Number(fieldDefId),
+      divisionId ? Number(divisionId) : null
+    )) {
+      return res.status(400).json({ error: 'Field definition or division is outside the authenticated tenant.' });
     }
-
     // Check if mapping already exists
     const existing = await pool.query(
       'SELECT id FROM dataset_aggregatable_field_map WHERE company_id = $1 AND field_def_id = $2 AND dataset_column = $3 AND COALESCE(division_id, -1) = COALESCE($4, -1)',
@@ -166,31 +189,25 @@ router.post('/', authenticateToken, async (req, res) => {
 router.put('/:id', authenticateToken, async (req, res) => {
   const { id } = req.params;
   const { datasetColumn } = req.body;
-  const userId = req.user.id;
 
   try {
     // Verify user has access to this mapping
-    const accessCheck = await pool.query(`
-      SELECT fm.company_id, u.company_id as user_company_id
-      FROM dataset_aggregatable_field_map fm
-      JOIN users u ON u.id = $1
-      WHERE fm.id = $2
-    `, [userId, id]);
+    const accessCheck = await pool.query(
+      `SELECT company_id FROM dataset_aggregatable_field_map
+       WHERE id = $1 AND company_id = $2`,
+      [id, req.user.company_id]
+    );
 
     if (accessCheck.rows.length === 0) {
       return res.status(404).json({ error: 'Field mapping not found' });
     }
 
-    if (accessCheck.rows[0].company_id !== accessCheck.rows[0].user_company_id) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
     const result = await pool.query(`
       UPDATE dataset_aggregatable_field_map 
       SET dataset_column = $1
-      WHERE id = $2
+      WHERE id = $2 AND company_id = $3
       RETURNING id
-    `, [datasetColumn, id]);
+    `, [datasetColumn, id, req.user.company_id]);
 
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Field mapping not found' });
@@ -206,28 +223,23 @@ router.put('/:id', authenticateToken, async (req, res) => {
 // Delete a field mapping
 router.delete('/:id', authenticateToken, async (req, res) => {
   const { id } = req.params;
-  const userId = req.user.id;
 
   try {
     // Verify user has access to this mapping
-    const accessCheck = await pool.query(`
-      SELECT fm.company_id, u.company_id as user_company_id
-      FROM dataset_aggregatable_field_map fm
-      JOIN users u ON u.id = $1
-      WHERE fm.id = $2
-    `, [userId, id]);
+    const accessCheck = await pool.query(
+      `SELECT company_id FROM dataset_aggregatable_field_map
+       WHERE id = $1 AND company_id = $2`,
+      [id, req.user.company_id]
+    );
 
     if (accessCheck.rows.length === 0) {
       return res.status(404).json({ error: 'Field mapping not found' });
     }
 
-    if (accessCheck.rows[0].company_id !== accessCheck.rows[0].user_company_id) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
     const result = await pool.query(
-      'DELETE FROM dataset_aggregatable_field_map WHERE id = $1 RETURNING id',
-      [id]
+      `DELETE FROM dataset_aggregatable_field_map
+       WHERE id = $1 AND company_id = $2 RETURNING id`,
+      [id, req.user.company_id]
     );
 
     if (result.rows.length === 0) {
@@ -245,19 +257,8 @@ router.delete('/:id', authenticateToken, async (req, res) => {
 router.get('/field-definitions/:companyId', authenticateToken, async (req, res) => {
   const { companyId } = req.params;
   const { divisionId } = req.query;
-  const userId = req.user.id;
 
   try {
-    // Verify user has access to this company
-    const userCheck = await pool.query(
-      'SELECT company_id FROM users WHERE id = $1',
-      [userId]
-    );
-
-    if (userCheck.rows[0].company_id !== parseInt(companyId)) {
-      return res.status(403).json({ error: 'Access denied' });
-    }
-
     let query = `
       SELECT id, field_name, field_type, options, division_id
       FROM aggregatable_field_defs
@@ -290,16 +291,9 @@ router.post('/field-definitions', authenticateToken, async (req, res) => {
   const userId = req.user.id;
 
   try {
-    // Verify user has access to this company
-    const userCheck = await pool.query(
-      'SELECT company_id FROM users WHERE id = $1',
-      [userId]
-    );
-
-    if (userCheck.rows[0].company_id !== parseInt(companyId)) {
-      return res.status(403).json({ error: 'Access denied' });
+    if (!await divisionBelongsToCompany(pool, Number(companyId), divisionId)) {
+      return res.status(400).json({ error: 'Division is outside the authenticated tenant.' });
     }
-
     const result = await pool.query(`
       INSERT INTO aggregatable_field_defs (company_id, field_name, field_type, options, division_id, created_by)
       VALUES ($1, $2, $3, $4, $5, $6)
@@ -338,6 +332,16 @@ router.post('/batch', authenticateToken, async (req, res) => {
 
         if (!companyId || !fieldDefId || !datasetColumn) {
           throw new Error('Company ID, field definition ID, and dataset column are required for each mapping');
+        }
+        if (!await mappingScopeBelongsToCompany(
+          client,
+          Number(companyId),
+          Number(fieldDefId),
+          divisionId ? Number(divisionId) : null
+        )) {
+          const scopeError = new Error('Field definition or division is outside the authenticated tenant.');
+          scopeError.statusCode = 400;
+          throw scopeError;
         }
 
         // Check if mapping already exists
@@ -388,7 +392,10 @@ router.post('/batch', authenticateToken, async (req, res) => {
 
   } catch (error) {
     console.error('Error creating field mappings:', error);
-    res.status(500).json({ success: false, error: 'Failed to create field mappings' });
+    res.status(error.statusCode || 500).json({
+      success: false,
+      error: error.statusCode ? error.message : 'Failed to create field mappings',
+    });
   }
 });
 
@@ -405,16 +412,9 @@ router.post('/debug-save', authenticateToken, async (req, res) => {
   }
 
   try {
-    // Verify user has access to this company
-    const userCheck = await pool.query(
-      'SELECT company_id FROM users WHERE id = $1',
-      [userId]
-    );
-
-    if (userCheck.rows[0].company_id !== parseInt(companyId)) {
-      return res.status(403).json({ error: 'Access denied' });
+    if (!await divisionBelongsToCompany(pool, Number(companyId), divisionId)) {
+      return res.status(400).json({ error: 'Division is outside the authenticated tenant.' });
     }
-
     const client = await pool.connect();
     
     try {
@@ -560,11 +560,11 @@ router.post('/debug-save', authenticateToken, async (req, res) => {
 
   } catch (error) {
     console.error('🔍 [DEBUG] Error in debug save:', error);
-    res.status(500).json({ 
+    res.status(error.statusCode || 500).json({
       success: false, 
       error: `Failed to save mappings: ${error.message}` 
     });
   }
 });
 
-export default router; 
+export default router;

@@ -1,7 +1,7 @@
 import express from 'express';
 import { Pool } from 'pg';
-import { authenticateToken } from '../auth.js';
-import { getDivisions, getSopCycles, getUserRoles } from '../db.js';
+import { appendTenantScopeFilter, authenticateToken } from '../auth.js';
+import { getUserRoles } from '../db.js';
 
 const router = express.Router();
 
@@ -60,9 +60,27 @@ async function checkDivisionDataUsage(divisionId) {
 // Get divisions for a company
 router.get('/divisions', authenticateToken, async (req, res) => {
   try {
-    const companyId = req.user.company_id;
-    const divisions = await getDivisions(companyId);
-    res.json(divisions);
+    const params = [req.user.company_id];
+    const roleScopeFilter = appendTenantScopeFilter(req, params, {
+      division: 'division.id',
+      salesZone: placeholder => `EXISTS (
+        SELECT 1 FROM division_sales_zones role_assignment
+        WHERE role_assignment.company_id = division.company_id
+          AND role_assignment.division_id = division.id
+          AND role_assignment.sales_zone_id = ${placeholder}
+          AND role_assignment.is_active = TRUE
+      )`,
+    });
+    const result = await pgPool.query(
+      `SELECT division.id, division.name, division.description, division.industry,
+              division.is_active, division.created_at, division.updated_at
+       FROM divisions division
+       WHERE division.company_id = $1 AND division.is_active = TRUE
+         ${roleScopeFilter}
+       ORDER BY division.name`,
+      params
+    );
+    res.json(result.rows);
   } catch (error) {
     console.error('[API] Error fetching divisions:', error);
     res.status(500).json({ error: 'Failed to fetch divisions' });
@@ -73,15 +91,27 @@ router.get('/divisions', authenticateToken, async (req, res) => {
 router.get('/divisions/active', authenticateToken, async (req, res) => {
   const client = await pgPool.connect();
   try {
+    const params = [req.user.company_id];
+    const roleScopeFilter = appendTenantScopeFilter(req, params, {
+      division: 'division.id',
+      salesZone: placeholder => `EXISTS (
+        SELECT 1 FROM division_sales_zones role_assignment
+        WHERE role_assignment.company_id = division.company_id
+          AND role_assignment.division_id = division.id
+          AND role_assignment.sales_zone_id = ${placeholder}
+          AND role_assignment.is_active = TRUE
+      )`,
+    });
     const query = `
-      SELECT id, name, description, industry, 
-             is_active, deleted_at, deleted_by,
-             created_at, updated_at
-      FROM divisions 
-      WHERE company_id = $1 AND is_active = true
-      ORDER BY name
+      SELECT division.id, division.name, division.description, division.industry,
+             division.is_active, division.deleted_at, division.deleted_by,
+             division.created_at, division.updated_at
+      FROM divisions division
+      WHERE division.company_id = $1 AND division.is_active = true
+        ${roleScopeFilter}
+      ORDER BY division.name
     `;
-    const result = await client.query(query, [req.user.company_id]);
+    const result = await client.query(query, params);
     res.json({ divisions: result.rows });
   } catch (error) {
     console.error('Error fetching divisions:', error);
@@ -95,18 +125,29 @@ router.get('/divisions/active', authenticateToken, async (req, res) => {
 router.get('/divisions/inactive', authenticateToken, async (req, res) => {
   const client = await pgPool.connect();
   try {
+    const params = [req.user.company_id];
+    const roleScopeFilter = appendTenantScopeFilter(req, params, {
+      division: 'division.id',
+      salesZone: placeholder => `EXISTS (
+        SELECT 1 FROM division_sales_zones role_assignment
+        WHERE role_assignment.company_id = division.company_id
+          AND role_assignment.division_id = division.id
+          AND role_assignment.sales_zone_id = ${placeholder}
+      )`,
+    });
     // Simple query without JOIN to avoid any table existence issues
     const query = `
-      SELECT id, name, description, industry, 
-             is_active, deleted_at, deleted_by,
-             created_at, updated_at,
+      SELECT division.id, division.name, division.description, division.industry,
+             division.is_active, division.deleted_at, division.deleted_by,
+             division.created_at, division.updated_at,
              'Unknown User' as deleted_by_username
-      FROM divisions
-      WHERE company_id = $1 AND is_active = false
-      ORDER BY deleted_at DESC
+      FROM divisions division
+      WHERE division.company_id = $1 AND division.is_active = false
+        ${roleScopeFilter}
+      ORDER BY division.deleted_at DESC
     `;
     
-    const result = await client.query(query, [req.user.company_id]);
+    const result = await client.query(query, params);
     console.log(`Found ${result.rows.length} inactive divisions`);
     res.json({ divisions: result.rows });
   } catch (error) {
@@ -280,9 +321,27 @@ router.get('/divisions/:id/usage', authenticateToken, async (req, res) => {
 // Get S&OP cycles for a company
 router.get('/sop-cycles', authenticateToken, async (req, res) => {
   try {
-    const companyId = req.user.company_id;
-    const sopCycles = await getSopCycles(companyId);
-    res.json(sopCycles);
+    const params = [req.user.company_id];
+    const roleScopeFilter = appendTenantScopeFilter(req, params, {
+      division: 'cycle.division_id',
+      salesZone: placeholder => `EXISTS (
+        SELECT 1 FROM forecast_cycle_zones role_zone
+        WHERE role_zone.sop_cycle_id = cycle.id
+          AND role_zone.sales_zone_id = ${placeholder}
+      )`,
+    });
+    const result = await pgPool.query(
+      `SELECT cycle.id, cycle.name, cycle.description, cycle.start_date,
+              cycle.end_date, cycle.status, cycle.is_current, cycle.created_at,
+              division.name AS division_name
+       FROM sop_cycles cycle
+       JOIN divisions division ON division.id = cycle.division_id
+       WHERE cycle.company_id = $1
+         ${roleScopeFilter}
+       ORDER BY cycle.start_date DESC`,
+      params
+    );
+    res.json(result.rows);
   } catch (error) {
     console.error('[API] Error fetching S&OP cycles:', error);
     res.status(500).json({ error: 'Failed to fetch S&OP cycles' });
@@ -451,6 +510,11 @@ router.put('/organization-structure-config', authenticateToken, async (req, res)
 
 router.get('/sales-zones', authenticateToken, async (req, res) => {
   try {
+    const params = [req.user.company_id];
+    const roleScopeFilter = appendTenantScopeFilter(req, params, {
+      division: 'd.id',
+      salesZone: 'sz.id',
+    });
     const result = await pgPool.query(
       `SELECT sz.*,
               COALESCE(
@@ -466,9 +530,10 @@ router.get('/sales-zones', authenticateToken, async (req, res) => {
        LEFT JOIN divisions d
          ON d.id = dsz.division_id AND d.is_active = TRUE
        WHERE sz.company_id = $1 AND sz.is_active = TRUE
+         ${roleScopeFilter}
        GROUP BY sz.id
        ORDER BY sz.name`,
-      [req.user.company_id]
+      params
     );
     res.json({ salesZones: result.rows });
   } catch (error) {

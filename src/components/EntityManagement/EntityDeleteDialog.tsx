@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../ui/dialog';
 import { Button } from '../ui/button';
@@ -48,7 +49,7 @@ export const EntityDeleteDialog: React.FC<EntityDeleteDialogProps> = ({
 
   const fetchUsageData = async () => {
     try {
-      const response = await fetch(`/api/${entityType}s/${entityId}/usage`, {
+      const response = await apiFetch(`/api/${entityType}s/${entityId}/usage`, {
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('sessionToken')}`
         }

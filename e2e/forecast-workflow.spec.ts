@@ -19,7 +19,6 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (fixture?.companyId) await deleteForecastTenantFixture(fixture.companyId);
-  await pgPool.end();
 });
 
 test('upload through independent zone finalization', async ({ page }) => {

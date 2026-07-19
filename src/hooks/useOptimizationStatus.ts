@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useToast } from '@/hooks/use-toast';
 
@@ -101,7 +102,7 @@ export const useOptimizationStatus = () => {
       setIsLoading(true);
       setError(null);
       
-      const response = await fetch('/api/optimizations/status', {
+      const response = await apiFetch('/api/optimizations/status', {
         headers: {
           'Authorization': `Bearer ${sessionToken}`
         }
@@ -138,7 +139,7 @@ export const useOptimizationStatus = () => {
         throw new Error('No session token found');
       }
 
-      const response = await fetch(`/api/optimizations/${optimizationId}/cancel`, {
+      const response = await apiFetch(`/api/optimizations/${optimizationId}/cancel`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${sessionToken}`
@@ -172,7 +173,7 @@ export const useOptimizationStatus = () => {
   const retryOptimization = useCallback(async (optimizationId: string) => {
     try {
       const sessionToken = localStorage.getItem('sessionToken');
-      const response = await fetch(`/api/optimizations/${optimizationId}/retry`, {
+      const response = await apiFetch(`/api/optimizations/${optimizationId}/retry`, {
         method: 'POST',
         headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
       });

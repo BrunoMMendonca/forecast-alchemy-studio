@@ -407,13 +407,18 @@ router.post('/finalize', authenticateToken, async (req, res) => {
         : [];
       const legacyDivisionId = parsePositiveId(zone.divisionId)
         || divisionIdsByName.get(String(zone.divisionName || '').toLowerCase());
-      const assignedDivisionIds = explicitDivisionIds.length > 0
-        ? explicitDivisionIds
-        : namedDivisionIds.length > 0
-          ? namedDivisionIds
-        : legacyDivisionId
-          ? [legacyDivisionId]
-          : [...divisionIdsByName.values()];
+      // Discovery can contain a mix of persisted positive IDs and temporary
+      // client IDs for newly found divisions. Resolve names as well as IDs and
+      // merge both sets so an early autosave cannot silently drop a newly
+      // discovered assignment.
+      const resolvedDivisionIds = [...new Set([
+        ...explicitDivisionIds,
+        ...namedDivisionIds,
+        ...(legacyDivisionId ? [legacyDivisionId] : []),
+      ])];
+      const assignedDivisionIds = resolvedDivisionIds.length > 0
+        ? resolvedDivisionIds
+        : [...divisionIdsByName.values()];
 
       await client.query(
         `UPDATE division_sales_zones
@@ -749,7 +754,8 @@ router.post('/finalize', authenticateToken, async (req, res) => {
 // Create divisions from CSV (silent creation for setup wizard)
 router.post('/csv/create-divisions', authenticateToken, async (req, res) => {
   try {
-    const { divisions, companyId } = req.body;
+    const { divisions } = req.body;
+    const companyId = req.user.company_id;
     const userId = req.user.id;
 
     if (!divisions || !Array.isArray(divisions)) {

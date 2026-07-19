@@ -1,6 +1,6 @@
 import express from 'express';
 import { Pool } from 'pg';
-import { authenticateToken } from '../auth.js';
+import { appendTenantScopeFilter, authenticateToken } from '../auth.js';
 
 const router = express.Router();
 
@@ -42,6 +42,11 @@ router.get('/status', authenticateToken, async (req, res) => {
     }
 
     // Get all optimization jobs for the user and company
+    const params = [userId, companyId];
+    const roleScopeFilter = appendTenantScopeFilter(req, params, {
+      division: 'COALESCE(dataset.division_id, cycle.division_id)',
+      salesZone: 'COALESCE(oj.sales_zone_id, dataset.sales_zone_id)',
+    });
     const result = await pgPool.query(`
       SELECT 
         oj.id,
@@ -61,10 +66,13 @@ router.get('/status', authenticateToken, async (req, res) => {
         oj.company_id,
         oj.user_id
       FROM optimization_jobs oj
+      LEFT JOIN datasets dataset ON dataset.id = oj.dataset_id
+      LEFT JOIN sop_cycles cycle ON cycle.id = oj.sop_cycle_id
       WHERE oj.user_id = $1 AND oj.company_id = $2
         AND oj.queue_dismissed_at IS NULL
+        ${roleScopeFilter}
       ORDER BY oj.created_at DESC
-    `, [userId, companyId]);
+    `, params);
 
     const optimizationJobs = result.rows;
 

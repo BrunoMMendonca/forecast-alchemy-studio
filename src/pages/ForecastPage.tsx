@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useState, useMemo, useEffect } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import { StepContent } from '@/components/StepContent';
@@ -109,7 +110,7 @@ const ForecastPage = () => {
     }
     
     if (activeCycle?.id && processedDataInfo?.salesZoneId) {
-      fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
+      apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -149,7 +150,7 @@ const ForecastPage = () => {
     setBatchId(newBatchId);
     await originalCreateAllJobs(processedDataInfo, newBatchId);
     if (!processedDataInfo.salesZoneId) return;
-    await fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
+    await apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',

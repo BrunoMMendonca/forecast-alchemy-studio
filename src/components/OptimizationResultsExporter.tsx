@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useMemo } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -169,7 +170,7 @@ export const OptimizationResultsExporter: React.FC<OptimizationResultsExporterPr
         params.append('sku', selectedSKU);
       }
 
-      const response = await fetch(`/api/jobs/export-results?${params.toString()}`, {
+      const response = await apiFetch(`/api/jobs/export-results?${params.toString()}`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

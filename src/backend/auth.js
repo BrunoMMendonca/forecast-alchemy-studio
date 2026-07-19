@@ -2,13 +2,22 @@ import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { pgPool } from './db.js';
+import { recordAdminAudit } from './adminAudit.js';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
+const developmentJwtSecret = 'your-secret-key-change-in-production';
+if (process.env.NODE_ENV === 'production'
+  && (!process.env.JWT_SECRET || process.env.JWT_SECRET === developmentJwtSecret)) {
+  throw new Error('JWT_SECRET must be configured with a non-default value in production.');
+}
+const JWT_SECRET = process.env.JWT_SECRET || developmentJwtSecret;
 const JWT_EXPIRES_IN = '24h';
 const REFRESH_TOKEN_EXPIRES_IN = '7d';
 
 // Authentication middleware
 export const authenticateToken = async (req, res, next) => {
+  // Route modules still carry legacy per-handler authentication. The API
+  // router authenticates tenant requests once so support context is preserved.
+  if (req.user) return next();
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1]; // Bearer TOKEN
 
@@ -31,9 +40,13 @@ export const authenticateToken = async (req, res, next) => {
 
     // Get user details
     const userResult = await pgPool.query(
-      `SELECT id, username, email, first_name, last_name, company_id,
-              is_super_admin, is_active
-       FROM users WHERE id = $1`,
+      `SELECT users.id, users.username, users.email, users.first_name,
+              users.last_name, users.company_id, users.is_super_admin,
+              users.is_active,
+              COALESCE(company.is_active, TRUE) AS company_is_active
+       FROM users
+       LEFT JOIN companies company ON company.id = users.company_id
+       WHERE users.id = $1`,
       [decoded.userId]
     );
 
@@ -41,11 +54,406 @@ export const authenticateToken = async (req, res, next) => {
       return res.status(401).json({ error: 'User not found or inactive' });
     }
 
-    req.user = userResult.rows[0];
+    const user = userResult.rows[0];
+    if (!user.is_super_admin && user.company_id && !user.company_is_active) {
+      return res.status(403).json({
+        error: 'Company access is suspended.',
+        code: 'COMPANY_SUSPENDED',
+      });
+    }
+
+    req.user = user;
+    await pgPool.query(
+      'UPDATE user_sessions SET last_used_at = CURRENT_TIMESTAMP WHERE session_token = $1',
+      [token]
+    );
     next();
   } catch (error) {
     console.error('Token verification error:', error);
     return res.status(403).json({ error: 'Invalid token' });
+  }
+};
+
+export const requireSuperAdmin = (req, res, next) => {
+  if (!req.user?.is_super_admin) {
+    return res.status(403).json({
+      error: 'Platform super-admin access is required.',
+      code: 'SUPER_ADMIN_REQUIRED',
+    });
+  }
+  return next();
+};
+
+const supportSessionHeader = req => {
+  const value = req.headers['x-support-session'];
+  return Array.isArray(value) ? value[0] : value;
+};
+
+const isReadMethod = method => ['GET', 'HEAD', 'OPTIONS'].includes(method);
+
+const normalizedRoleScope = roles => ({
+  unrestricted: roles.some(role => !role.division_id && !role.sales_zone_id),
+  grants: roles.map(role => ({
+    divisionId: Number(role.division_id) || null,
+    salesZoneId: Number(role.sales_zone_id) || null,
+  })),
+});
+
+const scopedExpression = (expression, placeholder) => {
+  if (!expression) return null;
+  return typeof expression === 'function'
+    ? expression(placeholder)
+    : `${expression} = ${placeholder}`;
+};
+
+// Adds an allow-list predicate to tenant collection queries. Each role grant is
+// kept intact so a combined division/zone grant cannot accidentally broaden to
+// every item in either scope.
+export const appendTenantScopeFilter = (
+  req,
+  params,
+  { division: divisionExpression = null, salesZone: salesZoneExpression = null }
+) => {
+  const roleScope = req.authz?.roleScope;
+  if (!roleScope || roleScope.unrestricted) return '';
+
+  const clauses = roleScope.grants.map(grant => {
+    const parts = [];
+    if (grant.divisionId) {
+      params.push(grant.divisionId);
+      const expression = scopedExpression(divisionExpression, `$${params.length}`);
+      if (!expression) return null;
+      parts.push(expression);
+    }
+    if (grant.salesZoneId) {
+      params.push(grant.salesZoneId);
+      const expression = scopedExpression(salesZoneExpression, `$${params.length}`);
+      if (!expression) return null;
+      parts.push(expression);
+    }
+    return parts.length > 0 ? `(${parts.join(' AND ')})` : null;
+  }).filter(Boolean);
+
+  return clauses.length > 0 ? ` AND (${clauses.join(' OR ')})` : ' AND FALSE';
+};
+
+export const resolveTenantContext = async (req, res, next) => {
+  const actorCompanyId = req.user?.company_id || null;
+  const supportSessionId = supportSessionHeader(req);
+  req.authz = {
+    actorCompanyId,
+    companyId: actorCompanyId,
+    supportSession: null,
+    canWrite: true,
+  };
+
+  if (!req.user?.is_super_admin || !supportSessionId) {
+    if (!actorCompanyId) {
+      return res.status(403).json({
+        error: 'No company context is available.',
+        code: 'COMPANY_CONTEXT_REQUIRED',
+      });
+    }
+    return next();
+  }
+
+  try {
+    const result = await pgPool.query(
+      `SELECT support.id, support.company_id, support.reason, support.status,
+              support.started_at, support.expires_at,
+              support.write_elevated_until, support.write_reason,
+              company.name AS company_name, company.is_active AS company_is_active
+       FROM admin_support_sessions support
+       JOIN companies company ON company.id = support.company_id
+       WHERE support.id = $1 AND support.admin_user_id = $2`,
+      [supportSessionId, req.user.id]
+    );
+    const support = result.rows[0];
+    if (!support || support.status !== 'active') {
+      await recordAdminAudit({
+        req,
+        action: 'support.context.denied',
+        resourceType: 'support_session',
+        resourceId: supportSessionId,
+        outcome: 'denied',
+        details: { code: 'SUPPORT_SESSION_INVALID' },
+      });
+      return res.status(403).json({
+        error: 'Support session is invalid or has ended.',
+        code: 'SUPPORT_SESSION_INVALID',
+      });
+    }
+    const now = Date.now();
+    if (new Date(support.expires_at).getTime() <= now) {
+      await pgPool.query(
+        `UPDATE admin_support_sessions
+         SET status = 'expired', ended_at = COALESCE(ended_at, CURRENT_TIMESTAMP)
+         WHERE id = $1 AND status = 'active'`,
+        [support.id]
+      );
+      await recordAdminAudit({
+        req,
+        companyId: support.company_id,
+        supportSessionId: support.id,
+        action: 'support.session.expired',
+        resourceType: 'support_session',
+        resourceId: support.id,
+        outcome: 'denied',
+        reason: support.reason,
+      });
+      return res.status(403).json({
+        error: 'Support session has expired.',
+        code: 'SUPPORT_SESSION_EXPIRED',
+      });
+    }
+    const writeElevated = support.write_elevated_until
+      && new Date(support.write_elevated_until).getTime() > now;
+    req.authz = {
+      actorCompanyId,
+      companyId: support.company_id,
+      supportSession: support,
+      canWrite: Boolean(writeElevated),
+    };
+    // Existing tenant handlers consistently use req.user.company_id. Replace it
+    // only after deriving and validating the target on the server.
+    req.user.company_id = support.company_id;
+    await pgPool.query(
+      'UPDATE admin_support_sessions SET last_used_at = CURRENT_TIMESTAMP WHERE id = $1',
+      [support.id]
+    );
+
+    if (!isReadMethod(req.method)) {
+      if (!support.company_is_active) {
+        await recordAdminAudit({
+          req,
+          companyId: support.company_id,
+          supportSessionId: support.id,
+          action: 'support.write.denied',
+          resourceType: 'api_route',
+          resourceId: req.originalUrl,
+          outcome: 'denied',
+          reason: support.write_reason || support.reason,
+          details: { code: 'COMPANY_SUSPENDED' },
+        });
+        return res.status(403).json({
+          error: 'Suspended companies are read-only in support mode.',
+          code: 'COMPANY_SUSPENDED',
+        });
+      }
+      if (!writeElevated) {
+        await recordAdminAudit({
+          req,
+          companyId: support.company_id,
+          supportSessionId: support.id,
+          action: 'support.write.denied',
+          resourceType: 'api_route',
+          resourceId: req.originalUrl,
+          outcome: 'denied',
+          reason: support.reason,
+          details: { code: 'SUPPORT_WRITE_ELEVATION_REQUIRED' },
+        });
+        return res.status(403).json({
+          error: 'Write elevation is required for this support action.',
+          code: 'SUPPORT_WRITE_ELEVATION_REQUIRED',
+        });
+      }
+    }
+    return next();
+  } catch (error) {
+    console.error('[tenant-context] Failed to resolve support session:', error);
+    return res.status(500).json({ error: 'Failed to resolve company context.' });
+  }
+};
+
+const requestedResourceScope = async req => {
+  let divisionId = Number(
+    req.body?.divisionId || req.query?.divisionId
+      || req.path.match(/^\/divisions\/(\d+)/)?.[1]
+  ) || null;
+  let salesZoneId = Number(
+    req.body?.salesZoneId || req.query?.salesZoneId
+      || req.params?.salesZoneId || req.params?.zoneId
+      || req.path.match(/^\/sales-zones\/(\d+)/)?.[1]
+      || req.path.match(/^\/sop-cycles\/\d+\/zones\/(\d+)/)?.[1]
+  ) || null;
+  const cycleId = Number(
+    req.body?.cycleId || req.query?.cycleId || req.params?.cycleId
+      || req.path.match(/\/sop-cycles\/(\d+)/)?.[1]
+  ) || null;
+  const datasetId = Number(
+    req.body?.datasetId || req.query?.datasetId || req.params?.datasetId
+      || req.path.match(/^\/datasets\/(\d+)/)?.[1]
+  ) || null;
+  const cycleZoneId = Number(
+    req.body?.cycleZoneId || req.query?.cycleZoneId || req.params?.cycleZoneId
+      || req.path.match(/^\/forecast\/selections\/(\d+)/)?.[1]
+  ) || null;
+  const datasetSourceId = Number(
+    req.body?.datasetSourceId || req.query?.datasetSourceId || req.params?.datasetSourceId
+  ) || null;
+
+  if (cycleZoneId && (!divisionId || !salesZoneId)) {
+    const result = await pgPool.query(
+      `SELECT cycle.division_id, zone.sales_zone_id
+       FROM forecast_cycle_zones zone
+       JOIN sop_cycles cycle ON cycle.id = zone.sop_cycle_id
+       WHERE zone.id = $1 AND zone.company_id = $2`,
+      [cycleZoneId, req.authz.companyId]
+    );
+    divisionId ||= result.rows[0]?.division_id || null;
+    salesZoneId ||= result.rows[0]?.sales_zone_id || null;
+  }
+  if (cycleId && (!divisionId || !salesZoneId)) {
+    const result = await pgPool.query(
+      `SELECT cycle.division_id, zone.sales_zone_id
+       FROM sop_cycles cycle
+       LEFT JOIN forecast_cycle_zones zone
+         ON zone.sop_cycle_id = cycle.id
+        AND $3::integer IS NOT NULL
+        AND zone.sales_zone_id = $3
+       WHERE cycle.id = $1 AND cycle.company_id = $2
+       LIMIT 1`,
+      [cycleId, req.authz.companyId, salesZoneId]
+    );
+    divisionId ||= result.rows[0]?.division_id || null;
+    salesZoneId ||= result.rows[0]?.sales_zone_id || null;
+  }
+  if (datasetId && (!divisionId || !salesZoneId)) {
+    const result = await pgPool.query(
+      `SELECT division_id, sales_zone_id FROM datasets
+       WHERE id = $1 AND company_id = $2`,
+      [datasetId, req.authz.companyId]
+    );
+    divisionId ||= result.rows[0]?.division_id || null;
+    salesZoneId ||= result.rows[0]?.sales_zone_id || null;
+  }
+  if (datasetSourceId && (!divisionId || !salesZoneId)) {
+    const result = await pgPool.query(
+      `SELECT division_id, sales_zone_id FROM dataset_sources
+       WHERE id = $1 AND company_id = $2`,
+      [datasetSourceId, req.authz.companyId]
+    );
+    divisionId ||= result.rows[0]?.division_id || null;
+    salesZoneId ||= result.rows[0]?.sales_zone_id || null;
+  }
+  const optimizationReference = req.path.match(
+    /^\/(?:optimizations\/)?(?:results\/)?([^/]+)\/(?:cancel|pause|retry)$/
+  )?.[1] || req.path.match(/^\/forecast\/optimization\/([^/]+)/)?.[1];
+  if (optimizationReference && (!divisionId || !salesZoneId)) {
+    const result = await pgPool.query(
+      `SELECT COALESCE(dataset.division_id, cycle.division_id) AS division_id,
+              COALESCE(job.sales_zone_id, dataset.sales_zone_id) AS sales_zone_id
+       FROM optimization_jobs job
+       LEFT JOIN datasets dataset ON dataset.id = job.dataset_id
+       LEFT JOIN sop_cycles cycle ON cycle.id = job.sop_cycle_id
+       WHERE job.optimization_id::text = $1 AND job.company_id = $2
+       LIMIT 1`,
+      [decodeURIComponent(optimizationReference), req.authz.companyId]
+    );
+    divisionId ||= result.rows[0]?.division_id || null;
+    salesZoneId ||= result.rows[0]?.sales_zone_id || null;
+  }
+  const resultHash = req.path.match(/^\/optimizations\/results\/([^/]+)$/)?.[1];
+  if (resultHash && (!divisionId || !salesZoneId)) {
+    const result = await pgPool.query(
+      `SELECT COALESCE(dataset.division_id, cycle.division_id) AS division_id,
+              COALESCE(job.sales_zone_id, dataset.sales_zone_id) AS sales_zone_id
+       FROM optimization_results optimization_result
+       JOIN optimization_jobs job ON job.id = optimization_result.job_id
+       LEFT JOIN datasets dataset ON dataset.id = job.dataset_id
+       LEFT JOIN sop_cycles cycle ON cycle.id = job.sop_cycle_id
+       WHERE optimization_result.hash = $1 AND optimization_result.company_id = $2
+       LIMIT 1`,
+      [decodeURIComponent(resultHash), req.authz.companyId]
+    );
+    divisionId ||= result.rows[0]?.division_id || null;
+    salesZoneId ||= result.rows[0]?.sales_zone_id || null;
+  }
+  return { divisionId, salesZoneId };
+};
+
+const roleMatchesScope = (role, scope) => {
+  const roleDivision = Number(role.division_id) || null;
+  const roleZone = Number(role.sales_zone_id) || null;
+  if (!roleDivision && !roleZone) return true;
+  if (roleDivision && roleDivision !== Number(scope.divisionId)) return false;
+  if (roleZone && roleZone !== Number(scope.salesZoneId)) return false;
+  return true;
+};
+
+// Role enforcement for tenant routes. SQL handlers remain responsible for
+// company ownership, while this layer validates direct resource access and
+// supplies collection queries with the actor's exact role grants.
+export const enforceTenantRole = async (req, res, next) => {
+  if (req.user?.is_super_admin) {
+    req.authz.roleScope = { unrestricted: true, grants: [] };
+    return next();
+  }
+  try {
+    const result = await pgPool.query(
+      `SELECT role_type, division_id, sales_zone_id FROM user_roles
+       WHERE user_id = $1 AND company_id = $2 AND is_active = TRUE`,
+      [req.user.id, req.authz.companyId]
+    );
+    const roles = result.rows;
+    req.userRoles = roles;
+    if (roles.length === 0) {
+      return res.status(403).json({ error: 'No active role grants access.', code: 'ROLE_REQUIRED' });
+    }
+    req.authz.roleScope = normalizedRoleScope(roles);
+    if (roles.some(role => role.role_type === 'company_admin')) {
+      req.authz.roleScope = { unrestricted: true, grants: [] };
+      return next();
+    }
+
+    const scope = await requestedResourceScope(req);
+    if (isReadMethod(req.method)) {
+      const scopedZoneCollection = /^\/sop-cycles\/\d+\/zones\/?$/.test(req.path);
+      if (!scopedZoneCollection && (scope.divisionId || scope.salesZoneId)
+        && !roles.some(role => roleMatchesScope(role, scope))) {
+        return res.status(403).json({
+          error: 'The requested resource is outside the user role scope.',
+          code: 'ROLE_SCOPE_DENIED',
+        });
+      }
+      return next();
+    }
+
+    const administrationRoute = /^\/(setup|divisions|sales-zones|organization-structure-config|planning-cadence-configs|settings|field-mappings|field-definitions)(\/|$)/.test(req.path);
+    if (administrationRoute) {
+      return res.status(403).json({
+        error: 'Company administrator access is required for organization configuration.',
+        code: 'COMPANY_ADMIN_REQUIRED',
+      });
+    }
+    if (/\/finalize(?:\/|$)/.test(req.path)
+      && !roles.some(role => ['division_admin', 'sales_zone_admin'].includes(role.role_type))) {
+      return res.status(403).json({
+        error: 'An administrator within this forecast scope is required to finalize.',
+        code: 'FORECAST_ADMIN_REQUIRED',
+      });
+    }
+    if (roles.every(role => role.role_type === 'viewer')) {
+      return res.status(403).json({ error: 'Viewer access is read-only.', code: 'READ_ONLY_ROLE' });
+    }
+    const mutableRoles = roles.filter(role => [
+      'division_admin', 'sales_zone_admin', 'analyst'
+    ].includes(role.role_type));
+    if ((scope.divisionId || scope.salesZoneId)
+      && mutableRoles.some(role => roleMatchesScope(role, scope))) {
+      return next();
+    }
+    if (!scope.divisionId && !scope.salesZoneId
+      && mutableRoles.some(role => !role.division_id && !role.sales_zone_id)) {
+      return next();
+    }
+    return res.status(403).json({
+      error: 'The requested resource is outside the user role scope.',
+      code: 'ROLE_SCOPE_DENIED',
+    });
+  } catch (error) {
+    console.error('[tenant-role] Authorization failed:', error);
+    return res.status(500).json({ error: 'Authorization check failed.' });
   }
 };
 
@@ -337,9 +745,14 @@ export const verifyRegistration = async (token) => {
 export const loginUser = async (email, password) => {
   // Find user
   const userResult = await pgPool.query(
-    `SELECT id, username, email, password_hash, first_name, last_name,
-            company_id, is_super_admin, is_active, login_attempts, locked_until
-     FROM users WHERE email = $1`,
+    `SELECT users.id, users.username, users.email, users.password_hash,
+            users.first_name, users.last_name, users.company_id,
+            users.is_super_admin, users.is_active, users.login_attempts,
+            users.locked_until,
+            COALESCE(company.is_active, TRUE) AS company_is_active
+     FROM users
+     LEFT JOIN companies company ON company.id = users.company_id
+     WHERE users.email = $1`,
     [email]
   );
 
@@ -357,6 +770,9 @@ export const loginUser = async (email, password) => {
   // Check if account is active
   if (!user.is_active) {
     throw new Error('Account is deactivated');
+  }
+  if (!user.is_super_admin && user.company_id && !user.company_is_active) {
+    throw new Error('Company access is suspended');
   }
 
   // Verify password
@@ -414,7 +830,14 @@ export const loginUser = async (email, password) => {
 // Refresh token
 export const refreshToken = async (refreshToken) => {
   const sessionResult = await pgPool.query(
-    'SELECT user_id FROM user_sessions WHERE refresh_token = $1 AND is_active = TRUE AND expires_at > NOW()',
+    `SELECT session.user_id, users.is_super_admin,
+            COALESCE(company.is_active, TRUE) AS company_is_active
+     FROM user_sessions session
+     JOIN users ON users.id = session.user_id AND users.is_active = TRUE
+     LEFT JOIN companies company ON company.id = users.company_id
+     WHERE session.refresh_token = $1
+       AND session.is_active = TRUE
+       AND session.expires_at > NOW()`,
     [refreshToken]
   );
 
@@ -423,6 +846,10 @@ export const refreshToken = async (refreshToken) => {
   }
 
   const userId = sessionResult.rows[0].user_id;
+  if (!sessionResult.rows[0].is_super_admin
+    && !sessionResult.rows[0].company_is_active) {
+    throw new Error('Company access is suspended');
+  }
 
   // Generate new session token
   const newSessionToken = jwt.sign({ userId }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
@@ -529,10 +956,47 @@ export const canUserManageResource = async (userId, companyId, resourceType) => 
 // Create user invitation (only company admins can invite users)
 export const createUserInvitation = async (invitationData, createdByUserId) => {
   const { email, username, first_name, last_name, assigned_roles, company_id } = invitationData;
-  
-  // Generate temporary password
-  const temporaryPassword = crypto.randomBytes(8).toString('hex');
-  const temporaryPasswordHash = await bcrypt.hash(temporaryPassword, 12);
+  const allowedRoles = new Set([
+    'company_admin', 'division_admin', 'sales_zone_admin', 'analyst', 'viewer'
+  ]);
+  const requestedRoles = Array.isArray(assigned_roles) && assigned_roles.length > 0
+    ? assigned_roles
+    : [{ role_type: 'viewer' }];
+  const normalizedRoles = [];
+  for (const requested of requestedRoles) {
+    const roleType = requested.role_type || requested.roleType;
+    const divisionId = Number(requested.division_id ?? requested.divisionId) || null;
+    const salesZoneId = Number(requested.sales_zone_id ?? requested.salesZoneId) || null;
+    if (!allowedRoles.has(roleType)) throw new Error('Invalid invitation role.');
+    if (roleType === 'company_admin' && (divisionId || salesZoneId)) {
+      throw new Error('Company administrators cannot have a scoped invitation role.');
+    }
+    if (roleType === 'division_admin' && (!divisionId || salesZoneId)) {
+      throw new Error('Division administrators require one division scope.');
+    }
+    if (roleType === 'sales_zone_admin' && (!salesZoneId || divisionId)) {
+      throw new Error('Sales-zone administrators require one sales-zone scope.');
+    }
+    if (divisionId) {
+      const division = await pgPool.query(
+        'SELECT 1 FROM divisions WHERE id = $1 AND company_id = $2 AND is_active = TRUE',
+        [divisionId, company_id]
+      );
+      if (division.rowCount === 0) throw new Error('Invitation division scope is outside the company.');
+    }
+    if (salesZoneId) {
+      const zone = await pgPool.query(
+        'SELECT 1 FROM sales_zones WHERE id = $1 AND company_id = $2 AND is_active = TRUE',
+        [salesZoneId, company_id]
+      );
+      if (zone.rowCount === 0) throw new Error('Invitation sales-zone scope is outside the company.');
+    }
+    normalizedRoles.push({
+      role_type: roleType,
+      division_id: divisionId,
+      sales_zone_id: salesZoneId,
+    });
+  }
   
   // Generate invitation token
   const invitationToken = crypto.randomBytes(32).toString('hex');
@@ -545,14 +1009,13 @@ export const createUserInvitation = async (invitationData, createdByUserId) => {
       assigned_roles, invitation_token, expires_at, created_by
     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     RETURNING id, invitation_token`,
-    [company_id, email, username, first_name, last_name, temporaryPasswordHash,
-     JSON.stringify(assigned_roles), invitationToken, expiresAt, createdByUserId]
+    [company_id, email, username, first_name, last_name, null,
+     JSON.stringify(normalizedRoles), invitationToken, expiresAt, createdByUserId]
   );
 
   return {
     invitationId: invitationResult.rows[0].id,
     invitationToken: invitationResult.rows[0].invitation_token,
-    temporaryPassword,
     expiresAt
   };
 };
@@ -561,8 +1024,10 @@ export const createUserInvitation = async (invitationData, createdByUserId) => {
 export const acceptUserInvitation = async (invitationToken, newPassword) => {
   // Find and validate invitation
   const invitationResult = await pgPool.query(
-    `SELECT * FROM user_invitations 
-     WHERE invitation_token = $1 AND status = 'pending' AND expires_at > NOW()`,
+    `SELECT invitation.* FROM user_invitations invitation
+     JOIN companies company ON company.id = invitation.company_id AND company.is_active = TRUE
+     WHERE invitation.invitation_token = $1
+       AND invitation.status = 'pending' AND invitation.expires_at > NOW()`,
     [invitationToken]
   );
 

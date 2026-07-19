@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useEffect, useRef } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -117,7 +118,7 @@ export const StepContent: React.FC<StepContentProps> = ({
           }
 
           // Load data from database using datasetId
-          const response = await fetch(
+          const response = await apiFetch(
             `/api/load-processed-data?datasetId=${processedDataInfo.datasetId}`,
             { headers }
           );
@@ -233,7 +234,7 @@ export const StepContent: React.FC<StepContentProps> = ({
                   <Button
                     onClick={async () => {
                       if (activeCycle?.id && processedDataInfo?.salesZoneId) {
-                        await fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/approve-cleaning`, {
+                        await apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/approve-cleaning`, {
                           method: 'POST',
                           headers: {
                             'Content-Type': 'application/json',
@@ -325,7 +326,7 @@ export const StepContent: React.FC<StepContentProps> = ({
                 <Button
                   onClick={async () => {
                     if (activeCycle?.id && processedDataInfo?.salesZoneId) {
-                      await fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
+                      await apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}`, {
                         method: 'PATCH',
                         headers: {
                           'Content-Type': 'application/json',
@@ -423,7 +424,7 @@ export const StepContent: React.FC<StepContentProps> = ({
                 onFinalize={async payload => {
                   if (!processedDataInfo?.datasetId || !processedDataInfo.salesZoneId || !activeCycle?.id) return;
                   const token = localStorage.getItem('sessionToken');
-                  const response = await fetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/finalize`, {
+                  const response = await apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/finalize`, {
                     method: 'POST',
                     headers: {
                       'Content-Type': 'application/json',

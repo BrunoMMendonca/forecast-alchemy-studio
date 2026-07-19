@@ -51,4 +51,10 @@ To support this model, the following database changes are required:
 -   State management hooks will need to be aware of the user's role to conditionally render UI elements (e.g., hide the "Upload" button for Viewers).
 -   All API `fetch` calls will need to include the JWT in the `Authorization` header.
 
-This architecture provides a robust foundation for building a secure, scalable, and collaborative forecasting platform. 
+This document describes the original authorization direction. The implemented
+role matrix now includes company admins, division admins, sales-zone admins,
+analysts, and viewers. Platform super-admin and temporary support authority are
+kept outside tenant roles. See **Platform Admin Portal.md** for the canonical
+platform-control-plane and support-access security contract.
+
+This architecture provides a robust foundation for building a secure, scalable, and collaborative forecasting platform.

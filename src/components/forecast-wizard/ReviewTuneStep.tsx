@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
@@ -127,8 +128,8 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
       const token = localStorage.getItem('sessionToken');
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
       const [forecastResponse, selectionResponse] = await Promise.all([
-        fetch(`/api/forecast/results?cycleZoneId=${cycleZoneId}`, { headers }),
-        fetch(`/api/forecast/selections?cycleZoneId=${cycleZoneId}`, { headers }),
+        apiFetch(`/api/forecast/results?cycleZoneId=${cycleZoneId}`, { headers }),
+        apiFetch(`/api/forecast/selections?cycleZoneId=${cycleZoneId}`, { headers }),
       ]);
       const forecastBody = await forecastResponse.json().catch(() => ({}));
       const selectionBody = await selectionResponse.json().catch(() => ({}));
@@ -292,7 +293,7 @@ export const ReviewTuneStep: React.FC<ReviewTuneStepProps> = ({
     try {
       const method = result.method || 'grid';
       const token = localStorage.getItem('sessionToken');
-      const response = await fetch(
+      const response = await apiFetch(
         `/api/forecast/selections/${cycleZoneId}/${encodeURIComponent(result.sku)}`,
         {
           method: 'PUT',

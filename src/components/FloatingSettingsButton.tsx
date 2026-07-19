@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -54,7 +55,7 @@ export const FloatingSettingsButton: React.FC<FloatingSettingsButtonProps> = (pr
       try {
         const sessionToken = localStorage.getItem('sessionToken');
         if (sessionToken) {
-          const response = await fetch('/api/auth/me', {
+          const response = await apiFetch('/api/auth/me', {
             headers: {
               'Authorization': `Bearer ${sessionToken}`
             }

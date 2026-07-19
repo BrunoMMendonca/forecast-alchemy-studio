@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { ModelConfig } from '@/types/forecast';
 import { useToast } from '@/hooks/use-toast';
@@ -84,7 +85,7 @@ export function useBestResultsMapping(
       for (const optimizationId of optimizationIds) {
         try {
           const token = localStorage.getItem('sessionToken');
-          const response = await fetch(
+          const response = await apiFetch(
             `/api/forecast/optimization/${optimizationId}?sku=${sku}&datasetId=${datasetId}`,
             {
               headers: token ? { Authorization: `Bearer ${token}` } : {}
@@ -173,7 +174,7 @@ export function useBestResultsMapping(
         params.append('sku', selectedSKU);
       }
       const token = localStorage.getItem('sessionToken');
-      const response = await fetch(`/api/jobs/best-results-per-model?${params.toString()}`, {
+      const response = await apiFetch(`/api/jobs/best-results-per-model?${params.toString()}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {}
       });
       if (!response.ok) {

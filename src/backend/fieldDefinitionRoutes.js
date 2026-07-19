@@ -1,35 +1,25 @@
 import express from 'express';
-import { Pool } from 'pg';
-import jwt from 'jsonwebtoken';
+import { authenticateToken } from './auth.js';
+import { pgPool as pool } from './db.js';
 
 const router = express.Router();
 
-// Database configuration
-const pool = new Pool({
-  host: process.env.PGHOST,
-  port: process.env.PGPORT,
-  database: process.env.PGDATABASE,
-  user: process.env.PGUSER,
-  password: process.env.PGPASSWORD
-});
-
-// Middleware to verify JWT token
-const authenticateToken = (req, res, next) => {
-  const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
-
-  if (!token) {
-    return res.status(401).json({ success: false, error: 'Access token required' });
+router.use(authenticateToken, (req, res, next) => {
+  const effectiveCompanyId = Number(req.user?.company_id);
+  const suppliedCompanyId = req.body?.companyId ?? req.params?.companyId;
+  if (!effectiveCompanyId) {
+    return res.status(403).json({ error: 'A server-derived company context is required.' });
   }
-
-  jwt.verify(token, process.env.JWT_SECRET, (err, user) => {
-    if (err) {
-      return res.status(403).json({ success: false, error: 'Invalid or expired token' });
-    }
-    req.user = user;
-    next();
-  });
-};
+  if (suppliedCompanyId !== undefined
+    && suppliedCompanyId !== null
+    && Number(suppliedCompanyId) !== effectiveCompanyId) {
+    return res.status(403).json({
+      error: 'The supplied company does not match the authenticated tenant.',
+      code: 'TENANT_SCOPE_DENIED',
+    });
+  }
+  return next();
+});
 
 // Create field definitions for special fields
 router.post('/', authenticateToken, async (req, res) => {
@@ -147,4 +137,4 @@ function isRequiredField(fieldName) {
   return requiredFields.includes(fieldName);
 }
 
-export default router; 
+export default router;

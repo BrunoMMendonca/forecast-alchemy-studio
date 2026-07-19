@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Papa from 'papaparse';
 import { Button } from '@/components/ui/button';
@@ -385,7 +386,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
       headers['Authorization'] = `Bearer ${sessionToken}`;
     }
     
-    const response = await fetch('/api/check-csv-duplicate', {
+    const response = await apiFetch('/api/check-csv-duplicate', {
       method: 'POST',
       headers,
       body: JSON.stringify({ csvData }),
@@ -628,7 +629,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         headers['Authorization'] = `Bearer ${sessionToken}`;
       }
       
-      const response = await fetch('/api/generate-preview', {
+      const response = await apiFetch('/api/generate-preview', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1133,7 +1134,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         headers['Authorization'] = `Bearer ${sessionToken}`;
       }
       
-      const response = await fetch('/api/ai-csv/transform', {
+      const response = await apiFetch('/api/ai-csv/transform', {
         method: 'POST',
         headers,
         body: JSON.stringify({ 
@@ -1331,7 +1332,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         configHeaders['Authorization'] = `Bearer ${configSessionToken}`;
       }
       
-      const response = await fetch('/api/ai-csv/generate-config', {
+      const response = await apiFetch('/api/ai-csv/generate-config', {
         method: 'POST',
         headers: configHeaders,
         body: JSON.stringify({ 
@@ -1364,7 +1365,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
 
       // Apply configuration to full CSV
       setConfigProcessingStage('applying_config');
-      const applyResponse = await fetch('/api/ai-csv/apply-config', {
+      const applyResponse = await apiFetch('/api/ai-csv/apply-config', {
         method: 'POST',
         headers: configHeaders,
         body: JSON.stringify({ csvData: originalCsv, config: result.config })
@@ -1477,7 +1478,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         headers['Authorization'] = `Bearer ${sessionToken}`;
       }
 
-      const response = await fetch('/api/process-manual-import', {
+      const response = await apiFetch('/api/process-manual-import', {
         method: 'POST',
         headers,
         body: JSON.stringify(payload)
@@ -1633,7 +1634,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
         headers['Authorization'] = `Bearer ${sessionToken}`;
       }
       
-      const response = await fetch(`/api/load-processed-data?datasetId=${duplicateCheckResult.existingDataset.id}`, { headers });
+      const response = await apiFetch(`/api/load-processed-data?datasetId=${duplicateCheckResult.existingDataset.id}`, { headers });
       const fileData = await response.json();
       const result = {
         success: true,
@@ -1675,7 +1676,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
             headers['Authorization'] = `Bearer ${sessionToken}`;
           }
           
-          const response = await fetch('/api/generate-preview', {
+          const response = await apiFetch('/api/generate-preview', {
             method: 'POST',
             headers,
             body: JSON.stringify({ csvData: text }),
@@ -2367,7 +2368,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
               loadHeaders['Authorization'] = `Bearer ${loadSessionToken}`;
             }
             
-            const response = await fetch(`/api/load-processed-data?datasetId=${dataset.id}`, { headers: loadHeaders });
+            const response = await apiFetch(`/api/load-processed-data?datasetId=${dataset.id}`, { headers: loadHeaders });
             const fileData = await response.json();
             const result = {
               success: true,
@@ -2507,7 +2508,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
                   headers['Authorization'] = `Bearer ${sessionToken}`;
                 }
 
-                const response = await fetch('/api/process-ai-import', {
+                const response = await apiFetch('/api/process-ai-import', {
                   method: 'POST',
                   headers,
                   body: JSON.stringify(payload)

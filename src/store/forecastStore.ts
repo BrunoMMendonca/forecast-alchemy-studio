@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { create } from 'zustand';
 
 // Types for forecast data
@@ -185,7 +186,7 @@ const estimateForecastSize = (forecast: ForecastResult): number => {
 
 // API base URL helper
 const getApiBaseUrl = () => {
-  return import.meta.env.DEV ? 'http://localhost:3001' : '';
+  return '';
 };
 
 export const useForecastStore = create<ForecastStore>((set, get) => ({
@@ -784,7 +785,7 @@ export const useForecastStore = create<ForecastStore>((set, get) => ({
         syncStatus: { ...state.syncStatus, [cacheKey]: 'syncing' }
       }));
       
-      const response = await fetch(`${getApiBaseUrl()}/api/forecasts?companyId=${companyId}&datasetId=${datasetId}&sku=${sku}&modelId=${modelId}`);
+      const response = await apiFetch(`${getApiBaseUrl()}/api/forecasts?companyId=${companyId}&datasetId=${datasetId}&sku=${sku}&modelId=${modelId}`);
       
       if (!response.ok) {
         throw new Error(`Failed to load forecast: ${response.statusText}`);
@@ -836,7 +837,7 @@ export const useForecastStore = create<ForecastStore>((set, get) => ({
   },
 
   saveForecastToDatabase: async (companyId, datasetId, sku, modelId, forecast) => {
-    const response = await fetch(`${getApiBaseUrl()}/api/forecasts`, {
+    const response = await apiFetch(`${getApiBaseUrl()}/api/forecasts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ companyId, datasetId, sku, modelId, forecast })
@@ -1044,4 +1045,4 @@ export const useForecastStatusForSKUs = (companyId: string, datasetId: number, s
     errors: state.getErrorsForSKUs(companyId, datasetId, skus, modelIds),
     hasForecasts: state.hasForecastsForSKUs(companyId, datasetId, skus, modelIds)
   }));
-}; 
+};

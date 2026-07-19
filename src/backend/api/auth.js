@@ -13,9 +13,11 @@ import {
   requireAdmin,
   createUserInvitation,
   acceptUserInvitation,
-  getUserInvitations
+  getUserInvitations,
+  resolveTenantContext
 } from '../auth.js';
 import { pgPool } from '../db.js';
+import { auditSupportMutation } from '../adminAudit.js';
 
 const router = express.Router();
 
@@ -186,6 +188,52 @@ router.get('/me', authenticateToken, async (req, res) => {
   }
 });
 
+// Canonical actor/effective-tenant context used by the main application and
+// the persistent support-mode banner.
+router.get('/context', authenticateToken, resolveTenantContext, async (req, res) => {
+  try {
+    const companyId = req.authz.companyId;
+    const [companyResult, rolesResult] = await Promise.all([
+      pgPool.query(
+        `SELECT id, name, is_active, setup_completed, setup_wizard_accessible
+         FROM companies WHERE id = $1`,
+        [companyId]
+      ),
+      req.user.is_super_admin
+        ? Promise.resolve({ rows: [{ role_type: 'super_admin', division_id: null, sales_zone_id: null }] })
+        : pgPool.query(
+          `SELECT role_type, division_id, sales_zone_id FROM user_roles
+           WHERE user_id = $1 AND company_id = $2 AND is_active = TRUE`,
+          [req.user.id, companyId]
+        ),
+    ]);
+    const support = req.authz.supportSession;
+    res.json({
+      actor: {
+        id: req.user.id,
+        username: req.user.username,
+        email: req.user.email,
+        first_name: req.user.first_name,
+        last_name: req.user.last_name,
+        company_id: req.authz.actorCompanyId,
+        is_super_admin: req.user.is_super_admin,
+      },
+      effectiveCompany: companyResult.rows[0] || null,
+      roles: rolesResult.rows,
+      supportSession: support ? {
+        id: support.id,
+        reason: support.reason,
+        accessLevel: req.authz.canWrite ? 'write' : 'read',
+        expiresAt: support.expires_at,
+        writeElevatedUntil: support.write_elevated_until,
+      } : null,
+    });
+  } catch (error) {
+    console.error('[AUTH] Context error:', error);
+    res.status(500).json({ error: 'Failed to get authentication context.' });
+  }
+});
+
 // =====================================================
 // COMPANY MANAGEMENT ROUTES (AUTHENTICATED)
 // =====================================================
@@ -208,7 +256,11 @@ router.post('/company', authenticateToken, requireAdmin(), async (req, res) => {
     const companyId = await createCompanyWithOwner(companyData, req.user.id);
 
     // Get the created company details
-    const company = await getUserCompany(req.user.id);
+    const companyResult = await pgPool.query(
+      'SELECT * FROM companies WHERE id = $1',
+      [companyId]
+    );
+    const company = companyResult.rows[0] || null;
 
     res.json({
       success: true,
@@ -222,13 +274,17 @@ router.post('/company', authenticateToken, requireAdmin(), async (req, res) => {
 });
 
 // Get user's company
-router.get('/company', authenticateToken, async (req, res) => {
+router.get('/company', authenticateToken, resolveTenantContext, async (req, res) => {
   try {
     if (!req.user.company_id) {
       return res.status(404).json({ error: 'User not associated with any company' });
     }
 
-    const company = await getUserCompany(req.user.id);
+    const companyResult = await pgPool.query(
+      'SELECT * FROM companies WHERE id = $1',
+      [req.user.company_id]
+    );
+    const company = companyResult.rows[0] || null;
 
     if (!company) {
       return res.status(404).json({ error: 'Company not found' });
@@ -245,7 +301,7 @@ router.get('/company', authenticateToken, async (req, res) => {
 });
 
 // Update user's company
-router.put('/company', authenticateToken, async (req, res) => {
+router.put('/company', authenticateToken, resolveTenantContext, auditSupportMutation, requireCompanyAdmin(), async (req, res) => {
   try {
     if (!req.user.company_id) {
       return res.status(404).json({ error: 'User not associated with any company' });
@@ -305,7 +361,7 @@ router.put('/company', authenticateToken, async (req, res) => {
 // =====================================================
 
 // Check if user needs to complete setup
-router.get('/setup/status', authenticateToken, async (req, res) => {
+router.get('/setup/status', authenticateToken, resolveTenantContext, async (req, res) => {
   try {
     const userId = req.user.id;
     const companyId = req.user.company_id;
@@ -321,15 +377,6 @@ router.get('/setup/status', authenticateToken, async (req, res) => {
     }
 
     // Check if company has completed setup
-    const { Pool } = await import('pg');
-    const pgPool = new Pool({
-      user: process.env.DB_USER,
-      host: process.env.DB_HOST,
-      database: process.env.DB_NAME,
-      password: process.env.DB_PASSWORD,
-      port: process.env.DB_PORT
-    });
-
     // Get company details including setup_wizard_accessible flag
     const companyResult = await pgPool.query(
       'SELECT setup_completed, setup_wizard_accessible FROM companies WHERE id = $1',
@@ -355,7 +402,7 @@ router.get('/setup/status', authenticateToken, async (req, res) => {
     );
 
     // If user is a company admin, automatically grant setup wizard access
-    if (isCompanyAdmin && !setupWizardAccessible) {
+    if (isCompanyAdmin && !setupWizardAccessible && !req.authz?.supportSession) {
       console.log(`[SETUP STATUS] Granting setup wizard access to company admin (userId: ${userId}, companyId: ${companyId})`);
       await pgPool.query(
         'UPDATE companies SET setup_wizard_accessible = true WHERE id = $1',
@@ -407,7 +454,7 @@ router.get('/setup/status', authenticateToken, async (req, res) => {
 });
 
 // Complete setup and disable wizard access
-router.post('/setup/complete', authenticateToken, async (req, res) => {
+router.post('/setup/complete', authenticateToken, resolveTenantContext, auditSupportMutation, requireCompanyAdmin(), async (req, res) => {
   try {
     const userId = req.user.id;
     const companyId = req.user.company_id;
@@ -458,7 +505,7 @@ router.post('/setup/complete', authenticateToken, async (req, res) => {
 // =====================================================
 
 // Create user invitation (only company admins)
-router.post('/invite', authenticateToken, requireCompanyAdmin(), async (req, res) => {
+router.post('/invite', authenticateToken, resolveTenantContext, auditSupportMutation, requireCompanyAdmin(), async (req, res) => {
   try {
     const { email, username, first_name, last_name, assigned_roles } = req.body;
 
@@ -467,15 +514,6 @@ router.post('/invite', authenticateToken, requireCompanyAdmin(), async (req, res
     }
 
     // Check if user already exists
-    const { Pool } = await import('pg');
-    const pgPool = new Pool({
-      user: process.env.DB_USER,
-      host: process.env.DB_HOST,
-      database: process.env.DB_NAME,
-      password: process.env.DB_PASSWORD,
-      port: process.env.DB_PORT
-    });
-
     const existingUser = await pgPool.query(
       'SELECT id FROM users WHERE email = $1 OR username = $2',
       [email, username]
@@ -502,7 +540,7 @@ router.post('/invite', authenticateToken, requireCompanyAdmin(), async (req, res
         id: invitation.invitationId,
         email,
         username,
-        temporaryPassword: invitation.temporaryPassword,
+        acceptancePath: `/invite/${invitation.invitationToken}`,
         expiresAt: invitation.expiresAt
       }
     });
@@ -545,7 +583,7 @@ router.post('/invite/accept', async (req, res) => {
 });
 
 // Get user invitations for company (only company admins)
-router.get('/invitations', authenticateToken, requireCompanyAdmin(), async (req, res) => {
+router.get('/invitations', authenticateToken, resolveTenantContext, requireCompanyAdmin(), async (req, res) => {
   try {
     const invitations = await getUserInvitations(req.user.company_id);
 

@@ -36,6 +36,7 @@ jobs:
       PGUSER: postgres
       PGPASSWORD: postgres
       JWT_SECRET: pull-request-only-secret
+      MONITORING_BEARER_TOKEN: pull-request-monitoring-token
       PORT: 3002
       API_BASE_URL: http://127.0.0.1:3002/api
       E2E_BASE_URL: http://127.0.0.1:8080

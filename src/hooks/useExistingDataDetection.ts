@@ -1,3 +1,4 @@
+import { apiFetch } from '@/lib/apiClient';
 import { useState, useEffect, useCallback } from 'react';
 import { CsvUploadResult } from '@/components/CsvImportWizard';
 
@@ -76,7 +77,7 @@ export const useExistingDataDetection = (): UseExistingDataDetectionReturn => {
         headers['Authorization'] = `Bearer ${sessionToken}`;
       }
       
-      const response = await fetch('/api/detect-existing-data', { headers });
+      const response = await apiFetch('/api/detect-existing-data', { headers });
       if (!response.ok) {
         throw new Error('Failed to detect existing data');
       }
@@ -102,7 +103,7 @@ export const useExistingDataDetection = (): UseExistingDataDetectionReturn => {
         headers['Authorization'] = `Bearer ${sessionToken}`;
       }
       
-      const response = await fetch(`/api/load-processed-data?datasetId=${dataset.id}`, { headers });
+      const response = await apiFetch(`/api/load-processed-data?datasetId=${dataset.id}`, { headers });
       if (!response.ok) {
         throw new Error('Failed to load cleaned data');
       }
