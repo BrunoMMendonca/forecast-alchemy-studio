@@ -149,15 +149,23 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
     }
   };
 
+  const includedZones = activeCycle?.zones?.filter(zone => zone.status !== 'excluded') || [];
+  const finalizedZones = includedZones.filter(zone => zone.status === 'finalized').length;
+  const cycleProgress = includedZones.length > 0
+    ? Math.round((finalizedZones / includedZones.length) * 100)
+    : 0;
+
   return (
-    <div className="mx-auto mb-5 max-w-7xl rounded-xl border border-blue-100 bg-blue-50/70 px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-        <CalendarDays className="h-5 w-5 text-blue-700" />
-        <div>
-          <div className="text-xs font-medium uppercase tracking-wide text-blue-700">Forecast cycle</div>
+    <section className="mb-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm" aria-label="Forecast cycle context">
+      <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-5">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+            <CalendarDays className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Forecast cycle</div>
           {loading ? (
-            <div className="mt-1 flex h-9 items-center gap-2 text-sm text-blue-900">
+            <div className="mt-1 flex h-9 items-center gap-2 text-sm text-slate-600">
               <Loader2 className="h-4 w-4 animate-spin" />
               Loading cycles for this division…
             </div>
@@ -174,7 +182,9 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
               value={activeCycle?.id ? String(activeCycle.id) : undefined}
               onValueChange={value => onCycleChange(cycles.find(cycle => cycle.id === Number(value)) || null)}
             >
-              <SelectTrigger className="mt-1 h-9 w-72 bg-white"><SelectValue placeholder="Choose a cycle" /></SelectTrigger>
+              <SelectTrigger className="mt-1 h-9 w-full min-w-60 max-w-sm border-0 bg-transparent px-0 text-base font-semibold shadow-none focus:ring-0 focus:ring-offset-0 sm:w-80">
+                <SelectValue placeholder="Choose a cycle" />
+              </SelectTrigger>
               <SelectContent>
                 {cycles.map(cycle => (
                   <SelectItem key={cycle.id} value={String(cycle.id)}>
@@ -184,17 +194,30 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
               </SelectContent>
             </Select>
           ) : (
-            <p className="text-sm text-blue-900">Create the first recurring cycle for this division.</p>
+            <p className="mt-1 text-sm font-medium text-slate-700">Create the first recurring cycle for this division.</p>
           )}
         </div>
-        {activeCycle && <Badge variant="secondary">v{activeCycle.final_version || 0}</Badge>}
         </div>
-        <Button size="sm" onClick={() => setShowCreate(true)}>
-          <Plus className="mr-2 h-4 w-4" /> New cycle
-        </Button>
+        <div className="flex items-center gap-3">
+          {activeCycle && (
+            <div className="hidden items-center gap-3 border-r border-slate-200 pr-4 sm:flex">
+              <div className="text-right">
+                <p className="text-xs font-medium text-slate-700">{finalizedZones} of {includedZones.length} zones finalized</p>
+                <p className="mt-0.5 text-[11px] text-slate-500">Cycle progress {cycleProgress}%</p>
+              </div>
+              <div className="h-2 w-20 overflow-hidden rounded-full bg-slate-100">
+                <div className="h-full rounded-full bg-emerald-500 transition-[width]" style={{ width: `${cycleProgress}%` }} />
+              </div>
+              <Badge variant="secondary" className="font-normal">v{activeCycle.final_version || 0}</Badge>
+            </div>
+          )}
+          <Button size="sm" variant="outline" onClick={() => setShowCreate(true)}>
+            <Plus className="mr-1.5 h-4 w-4" /> New cycle
+          </Button>
+        </div>
       </div>
       {activeCycle?.zones?.length > 0 && (
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="flex gap-2 overflow-x-auto border-t border-slate-100 bg-slate-50/70 px-4 py-3 sm:px-5">
           {activeCycle.zones.map(zone => {
             const isCurrentDataset = activeDatasetId === zone.datasetVersionId;
             const Icon = zone.status === 'finalized'
@@ -207,15 +230,16 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
             return (
               <div
                 key={zone.cycleZoneId}
-                className={`rounded-lg border bg-white p-3 text-sm ${isCurrentDataset ? 'border-blue-400 ring-1 ring-blue-200' : ''}`}
+                className={`min-w-48 rounded-lg border bg-white px-3 py-2 text-sm transition-colors ${isCurrentDataset ? 'border-blue-300 bg-blue-50/60 ring-1 ring-blue-100' : 'border-slate-200'}`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-slate-900">{zone.salesZoneName}</span>
-                  <Icon className="h-4 w-4 text-blue-600" />
+                  <Icon className={`h-4 w-4 ${zone.status === 'finalized' ? 'text-emerald-600' : zone.datasetVersionId ? 'text-blue-600' : 'text-amber-600'}`} />
                 </div>
-                <div className="mt-1 text-xs text-slate-500">
+                <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
                   {zone.datasetVersionId ? `Dataset v${zone.datasetVersion || '?'}` : 'Dataset version missing'}
-                  {' · '}{zone.status}
+                  <span aria-hidden="true">·</span>
+                  <span className="capitalize">{zone.status}</span>
                 </div>
               </div>
             );
@@ -272,6 +296,6 @@ export const ForecastCycleBar: React.FC<ForecastCycleBarProps> = ({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </section>
   );
 };

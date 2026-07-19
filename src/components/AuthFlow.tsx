@@ -6,9 +6,9 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Textarea } from './ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
-import { Alert, AlertDescription } from './ui/alert';
-import { Loader2, User, Building2, CheckCircle } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { AuthenticationShell } from './AuthenticationShell';
 
 interface AuthFlowProps {
   onAuthComplete: (user: any, company: any) => void;
@@ -183,16 +183,16 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
     switch (step) {
       case 'register':
         return (
-          <Card className="w-full max-w-md">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <User className="h-5 w-5" />
-                Create Account
-              </CardTitle>
+          <Card className="w-full max-w-[480px] shadow-card">
+            <CardHeader className="pb-4">
+              <p className="enterprise-kicker">New workspace</p>
+              <CardTitle className="text-2xl">Create your account</CardTitle>
+              <p className="text-sm leading-6 text-slate-600">Start with your user details. Organization structure is configured in the guided setup.</p>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent>
+              <form className="space-y-4" onSubmit={event => { event.preventDefault(); void handleRegister(); }}>
               <div className="grid grid-cols-2 gap-4">
-                <div>
+                <div className="space-y-1.5">
                   <Label htmlFor="firstName">First Name</Label>
                   <Input
                     id="firstName"
@@ -201,7 +201,7 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
                     placeholder="John"
                   />
                 </div>
-                <div>
+                <div className="space-y-1.5">
                   <Label htmlFor="lastName">Last Name</Label>
                   <Input
                     id="lastName"
@@ -211,26 +211,30 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
                   />
                 </div>
               </div>
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="email">Email</Label>
                 <Input
                   id="email"
                   type="email"
                   value={registrationData.email}
                   onChange={(e) => setRegistrationData({ ...registrationData, email: e.target.value })}
-                  placeholder="john@example.com"
+                  placeholder="you@company.com"
+                  autoComplete="email"
+                  required
                 />
               </div>
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="username">Username</Label>
                 <Input
                   id="username"
                   value={registrationData.username}
                   onChange={(e) => setRegistrationData({ ...registrationData, username: e.target.value })}
                   placeholder="johndoe"
+                  autoComplete="username"
+                  required
                 />
               </div>
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="password">Password</Label>
                 <Input
                   id="password"
@@ -238,9 +242,11 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
                   value={registrationData.password}
                   onChange={(e) => setRegistrationData({ ...registrationData, password: e.target.value })}
                   placeholder="••••••••"
+                  autoComplete="new-password"
+                  required
                 />
               </div>
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="confirmPassword">Confirm Password</Label>
                 <Input
                   id="confirmPassword"
@@ -248,41 +254,47 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
                   value={registrationData.confirmPassword}
                   onChange={(e) => setRegistrationData({ ...registrationData, confirmPassword: e.target.value })}
                   placeholder="••••••••"
+                  autoComplete="new-password"
+                  required
                 />
               </div>
-              <Button onClick={handleRegister} disabled={loading} className="w-full">
+              <Button type="submit" disabled={loading} className="w-full">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Create Account'}
               </Button>
               <div className="text-center">
-                <Button variant="link" onClick={() => setStep('login')}>
+                <Button type="button" variant="link" onClick={() => setStep('login')}>
                   Already have an account? Log in
                 </Button>
               </div>
+              </form>
             </CardContent>
           </Card>
         );
 
       case 'login':
         return (
-          <Card className="w-full max-w-md">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <User className="h-5 w-5" />
-                Log In
-              </CardTitle>
+          <Card className="w-full max-w-[440px] shadow-card">
+            <CardHeader className="pb-4">
+              <p className="enterprise-kicker">Welcome back</p>
+              <CardTitle className="text-2xl">Log In</CardTitle>
+              <p className="text-sm leading-6 text-slate-600">Access your company planning workspace.</p>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
+            <CardContent>
+              <form className="space-y-4" onSubmit={event => { event.preventDefault(); void handleLogin(); }}>
+              <div className="space-y-1.5">
                 <Label htmlFor="loginEmail">Email</Label>
                 <Input
                   id="loginEmail"
                   type="email"
                   value={loginData.email}
                   onChange={(e) => setLoginData({ ...loginData, email: e.target.value })}
-                  placeholder="john@example.com"
+                  placeholder="you@company.com"
+                  autoComplete="email"
+                  autoFocus
+                  required
                 />
               </div>
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="loginPassword">Password</Label>
                 <Input
                   id="loginPassword"
@@ -290,31 +302,34 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
                   value={loginData.password}
                   onChange={(e) => setLoginData({ ...loginData, password: e.target.value })}
                   placeholder="••••••••"
+                  autoComplete="current-password"
+                  required
                 />
               </div>
-              <Button onClick={handleLogin} disabled={loading} className="w-full">
+              <Button type="submit" disabled={loading} className="w-full">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Log In'}
               </Button>
               <div className="text-center">
-                <Button variant="link" onClick={() => setStep('register')}>
+                <Button type="button" variant="link" onClick={() => setStep('register')}>
                   Don't have an account? Register
                 </Button>
               </div>
+              </form>
             </CardContent>
           </Card>
         );
 
       case 'create-company':
         return (
-          <Card className="w-full max-w-2xl">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Building2 className="h-5 w-5" />
-                Create Your Company
-              </CardTitle>
+          <Card className="w-full max-w-2xl shadow-card">
+            <CardHeader className="pb-4">
+              <p className="enterprise-kicker">Organization</p>
+              <CardTitle className="text-2xl">Create your company workspace</CardTitle>
+              <p className="text-sm leading-6 text-slate-600">Add the essentials now. You can refine every field during organization setup.</p>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
+            <CardContent>
+              <form className="space-y-4" onSubmit={event => { event.preventDefault(); void handleCreateCompany(); }}>
+              <div className="space-y-1.5">
                 <Label htmlFor="companyName">Company Name *</Label>
                 <Input
                   id="companyName"
@@ -323,7 +338,7 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
                   placeholder="Acme Corporation"
                 />
               </div>
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="companyDescription">Description</Label>
                 <Textarea
                   id="companyDescription"
@@ -385,9 +400,10 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
                   </Select>
                 </div>
               </div>
-              <Button onClick={handleCreateCompany} disabled={loading} className="w-full">
+              <Button type="submit" disabled={loading} className="w-full">
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Create Company'}
               </Button>
+              </form>
             </CardContent>
           </Card>
         );
@@ -397,11 +413,7 @@ const AuthFlow: React.FC<AuthFlowProps> = ({ onAuthComplete }) => {
     }
   };
 
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 p-4">
-      {renderStep()}
-    </div>
-  );
+  return <AuthenticationShell>{renderStep()}</AuthenticationShell>;
 };
 
-export default AuthFlow; 
+export default AuthFlow;

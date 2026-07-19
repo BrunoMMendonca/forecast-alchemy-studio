@@ -1,6 +1,5 @@
 import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useEffect } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '../ui/card';
 import { Button } from '../ui/button';
 import { Upload, Trash2, AlertTriangle, User, Bot, Edit2, Check, X, History, RefreshCw, Edit3 } from 'lucide-react';
 import { useExistingDataDetection } from '@/hooks/useExistingDataDetection';
@@ -64,6 +63,7 @@ interface UploadStepProps {
   }>;
   // New prop to disable import functionality
   disableImport?: boolean;
+  compact?: boolean;
 }
 
 export const UploadStep: React.FC<UploadStepProps> = ({
@@ -86,6 +86,7 @@ export const UploadStep: React.FC<UploadStepProps> = ({
   importedCsvs = [],
   clusters = [],
   disableImport = false,
+  compact = false,
 }) => {
   // Move the hook to the top level of the component
   const setupWizardStore = useSetupWizardStore();
@@ -280,10 +281,10 @@ export const UploadStep: React.FC<UploadStepProps> = ({
   // Add error boundary for the entire component
   try {
     return (
-      <div className="space-y-8">
+      <div className={compact ? 'mx-auto max-w-5xl space-y-5' : 'space-y-8'}>
         {/* Continue with Existing Data - only show in forecast context */}
-        {context !== 'setup' && (
-          <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-6">
+        {context !== 'setup' && !compact && (
+          <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between mb-2">
               <div className="text-lg font-semibold text-slate-800 flex items-center gap-2">
                 <History className="h-5 w-5 text-blue-600" />
@@ -506,34 +507,37 @@ export const UploadStep: React.FC<UploadStepProps> = ({
 
 
       {/* Upload Historical Sales Data */}
-      <div className="bg-white border border-slate-200 rounded-lg shadow-sm p-6">
-        <div className="text-lg font-semibold text-slate-800 flex items-center gap-2 mb-2">
-          <Upload className="h-5 w-5 text-blue-600" />
-          {context === 'setup' ? 'Upload Organizational Structure Data' : 'Upload Historical Sales Data'}
-        </div>
-        
-        <div className="text-slate-500 text-sm mb-4">
+      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-700"><Upload className="h-5 w-5" /></span>
+          <div>
+            <div className="text-base font-semibold text-slate-950">
+              {context === 'setup' ? 'Upload organization data' : 'Choose a historical sales file'}
+            </div>
+            <div className="mt-1 text-sm leading-6 text-slate-500">
           {context === 'setup' 
-            ? 'Upload a CSV file containing your organizational structure data (divisions and/or clusters)'
-            : 'Upload a CSV file containing your historical sales data with columns: Date, SKU, Sales'
+                ? 'Choose a CSV containing the divisions, sales zones, and product attributes you want to discover.'
+                : 'Use a CSV with product identifiers, historical demand, and any configured planning attributes.'
           }
+            </div>
+          </div>
         </div>
 
         <div
-          className={`border-2 border-dashed rounded-lg p-8 text-center transition-all duration-300 ${
+          className={`mt-5 flex min-h-52 flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-[border-color,background-color] ${
             (() => {
               // Disable upload for company-wide import when file already imported
               const shouldDisableCompanyUpload = disableImport;
               
           if (shouldDisableCompanyUpload) {
-                return 'border-slate-200 bg-slate-100 cursor-not-allowed opacity-50';
+                return 'cursor-not-allowed border-slate-200 bg-slate-100 opacity-50';
               }
               
               if (isDragging) {
-                return 'border-blue-500 bg-blue-50 cursor-pointer';
+                return 'cursor-pointer border-blue-500 bg-blue-50';
               }
               
-              return 'border-slate-300 bg-slate-50 hover:border-slate-400 cursor-pointer';
+              return 'cursor-pointer border-slate-300 bg-slate-50/70 hover:border-blue-400 hover:bg-blue-50/50';
             })()
           }`}
           onDrop={(e) => {
@@ -577,7 +581,8 @@ export const UploadStep: React.FC<UploadStepProps> = ({
             onDropAreaClick();
           }}
         >
-          <Upload className={`h-12 w-12 mx-auto transition-colors ${
+          <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-white shadow-sm">
+          <Upload className={`h-6 w-6 transition-colors ${
             (() => {
               // Show disabled state for company-wide import when file already imported
               const shouldShowCompanyDisabledState = disableImport;
@@ -593,6 +598,7 @@ export const UploadStep: React.FC<UploadStepProps> = ({
               return 'text-slate-400';
             })()
           }`} />
+          </span>
         <div>
             {(() => {
               // Show company-wide disabled text when file already imported
@@ -609,8 +615,8 @@ export const UploadStep: React.FC<UploadStepProps> = ({
               
               return (
                 <>
-          <h3 className="text-lg font-semibold text-slate-700">Drop your CSV file here</h3>
-          <p className="text-slate-500">or click to browse files</p>
+          <h3 className="text-base font-semibold text-slate-800">Drop your CSV file here</h3>
+          <p className="mt-1 text-sm text-slate-500">or click to browse · CSV up to your configured file limit</p>
                 </>
               );
             })()}

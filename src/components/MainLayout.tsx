@@ -16,52 +16,36 @@ import { useSKUStore } from '@/store/skuStore';
 import { useOptimizationStatusContext } from '@/contexts/OptimizationStatusContext';
 import type { ForecastCycle } from '@/types/forecastCycle';
 import { Button } from '@/components/ui/button';
+import { Activity, Database, Shield } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 
 const JobMonitorButton = ({ onOpen }: { onOpen: () => void }) => {
   const { summary } = useOptimizationStatusContext();
-
-  // Determine badge content and color
-  let badge;
-  if (summary.isOptimizing) {
-    badge = (
-      <span role="button" tabIndex={0} aria-label="Open optimization queue" className="flex items-center gap-1 text-xs text-blue-100 bg-blue-500 rounded-full px-3 py-1 animate-pulse transition ring-0 hover:ring-2 hover:ring-blue-300 cursor-pointer" onClick={onOpen} onKeyDown={event => event.key === 'Enter' && onOpen()}>
-        <span className="w-2 h-2 bg-blue-200 rounded-full"></span>
-        Active
-      </span>
-    );
-  } else {
-    const totalProcessable = summary.total - summary.cancelled;
-    if (summary.total > 0 && summary.completed + summary.failed === totalProcessable) {
-      if (summary.failed > 0) {
-        badge = (
-          <span role="button" tabIndex={0} aria-label="Open optimization queue" className="flex items-center gap-1 text-xs text-red-600 bg-red-100 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-red-300 cursor-pointer" onClick={onOpen} onKeyDown={event => event.key === 'Enter' && onOpen()}>
-            <span className="w-2 h-2 bg-red-400 rounded-full"></span>
-            Failed
-          </span>
-        );
-      } else {
-        badge = (
-          <span role="button" tabIndex={0} aria-label="Open optimization queue" className="flex items-center gap-1 text-xs text-green-700 bg-green-100 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-green-300 cursor-pointer" onClick={onOpen} onKeyDown={event => event.key === 'Enter' && onOpen()}>
-            <span className="w-2 h-2 bg-green-400 rounded-full"></span>
-            Complete
-          </span>
-        );
-      }
-    } else {
-      // Idle state
-      badge = (
-        <span role="button" tabIndex={0} aria-label="Open optimization queue" className="flex items-center gap-1 text-xs text-gray-600 bg-gray-200 rounded-full px-3 py-1 transition ring-0 hover:ring-2 hover:ring-gray-400 cursor-pointer" onClick={onOpen} onKeyDown={event => event.key === 'Enter' && onOpen()}>
-          <span className="w-2 h-2 bg-gray-400 rounded-full"></span>
-          Idle
-        </span>
-      );
-    }
-  }
+  const activeCount = Math.max(0, summary.total - summary.completed - summary.failed - summary.cancelled - (summary.skipped || 0));
+  const count = summary.failed > 0 ? summary.failed : activeCount;
+  const tone = summary.failed > 0
+    ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+    : summary.isOptimizing
+      ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50';
 
   return (
-    <div className="flex items-center transition-all h-12">
-      {badge}
-    </div>
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={onOpen}
+      aria-label="Open optimization queue"
+      className={`relative h-9 gap-2 ${tone}`}
+    >
+      <Activity className={summary.isOptimizing ? 'animate-pulse' : ''} />
+      <span className="hidden xl:inline">Queue</span>
+      {count > 0 && (
+        <Badge className="h-5 min-w-5 justify-center border-0 bg-slate-900 px-1.5 text-[10px] text-white">
+          {count > 99 ? '99+' : count}
+        </Badge>
+      )}
+    </Button>
   );
 };
 
@@ -69,14 +53,10 @@ export const MainLayout: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { skuGroups, summary: optimizationSummary } = useOptimizationStatusContext();
-  const showFloatingButton = location.pathname.startsWith('/forecast');
+  const isForecastRoute = location.pathname.startsWith('/forecast');
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [user, setUser] = useState<any>(null);
-
-  // Ref for StepNavigation
-  const stepNavRef = useRef<HTMLDivElement | null>(null);
-  const [floatingTop, setFloatingTop] = useState<number>(48); // default fallback
 
   // Load user info on mount
   useEffect(() => {
@@ -333,50 +313,72 @@ export const MainLayout: React.FC = () => {
     clearModels,
   };
 
-  useEffect(() => {
-    if (stepNavRef.current) {
-      const rect = stepNavRef.current.getBoundingClientRect();
-      // Add scroll offset for sticky headers, etc.
-      setFloatingTop(rect.top + window.scrollY);
-    }
-  }, [stepNavRef, currentStep, location.pathname]);
-
   return (
     <>
       <ApplicationShell
         user={user}
         onLogout={handleLogout}
         headerContent={
-          <>
-              {user?.is_super_admin && (
-                <Button size="sm" variant="outline" onClick={() => navigate('/admin')}>
-                  Admin portal
-                </Button>
-              )}
-              {processedDataInfo?.datasetId && (
-                <>
-                  <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700">
-                    Dataset: {processedDataInfo.datasetName || `Dataset ${processedDataInfo.datasetId}`}
-                  </span>
-                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700">
-                    Cycle: {processedDataInfo.workspaceStatus || 'imported'}
-                  </span>
-                </>
-              )}
-          </>
-        }
-        navigation={
-          <>
-          <div ref={stepNavRef}>
-            <StepNavigation
-              currentStep={currentStep}
-              onStepClick={handleStepClick}
-              uploadSummary={processedDataInfo?.summary ?? null}
-              forecastResultsLength={forecastResults.length}
-              unrestrictedAdmin={Boolean(user?.is_super_admin)}
+          <div className="flex min-w-0 items-center gap-2">
+            {processedDataInfo?.datasetId && (
+              <div className="mr-1 hidden min-w-0 items-center gap-2 border-r border-slate-200 pr-3 2xl:flex">
+                <Database className="h-4 w-4 shrink-0 text-slate-400" />
+                <span className="max-w-48 truncate text-xs font-medium text-slate-700">
+                  {processedDataInfo.datasetName || `Dataset ${processedDataInfo.datasetId}`}
+                </span>
+                {activeCycle && (
+                  <Badge variant="secondary" className="font-normal">{activeCycle.name}</Badge>
+                )}
+              </div>
+            )}
+            {user?.is_super_admin && (
+              <Button size="sm" variant="outline" onClick={() => navigate('/admin')} className="hidden h-9 gap-2 xl:flex">
+                <Shield className="h-4 w-4" /> Admin portal
+              </Button>
+            )}
+            {isForecastRoute && (
+              <ExceptionCenter
+                compact
+                activeCycle={activeCycle}
+                activeSalesZoneId={processedDataInfo?.salesZoneId}
+                currentStep={currentStep}
+                processedDataInfo={processedDataInfo}
+                skuGroups={skuGroups}
+                forecastResultsLength={forecastResults.length}
+                isOptimizing={optimizationSummary.isOptimizing}
+                onNavigateToStep={setCurrentStep}
+                onOpenQueue={() => setIsQueueOpen(true)}
+              />
+            )}
+            <JobMonitorButton onOpen={() => setIsQueueOpen(true)} />
+            <FloatingSettingsButton
+              {...globalSettings}
+              settingsOpen={settingsOpen}
+              setSettingsOpen={setSettingsOpen}
+              currentDataset={processedDataInfo ? {
+                datasetId: processedDataInfo.datasetId,
+                cycleId: activeCycle?.id,
+                filename: processedDataInfo.datasetId ? `dataset_${processedDataInfo.datasetId}` : undefined,
+                name: processedDataInfo.datasetId ? `dataset_${processedDataInfo.datasetId}` : undefined
+              } : null}
+              selectedSKU={selectedSKU}
+              skuCount={processedDataInfo?.skuList ? new Set(processedDataInfo.skuList).size : (processedDataInfo?.summary?.skuCount || 1)}
+              datasetCount={datasetCount}
             />
           </div>
-          {location.pathname === '/forecast' && processedDataInfo?.divisionId && (
+        }
+        navigation={
+          <StepNavigation
+            currentStep={currentStep}
+            onStepClick={handleStepClick}
+            uploadSummary={processedDataInfo?.summary ?? null}
+            forecastResultsLength={forecastResults.length}
+            unrestrictedAdmin={Boolean(user?.is_super_admin)}
+          />
+        }
+      >
+        <div className="mx-auto w-full max-w-[1720px] px-4 py-5 sm:px-6 sm:py-6 xl:px-8">
+          {location.pathname === '/forecast' && currentStep > 0 && processedDataInfo?.divisionId && (
             <ForecastCycleBar
               divisionId={processedDataInfo.divisionId}
               activeDatasetId={processedDataInfo.datasetId}
@@ -384,10 +386,8 @@ export const MainLayout: React.FC = () => {
               onCycleChange={setActiveCycle}
             />
           )}
-          </>
-        }
-      >
-        <Outlet context={outletContext} />
+          <Outlet context={outletContext} />
+        </div>
       </ApplicationShell>
       <OptimizationQueuePopup
           isOpen={isQueueOpen}
@@ -402,41 +402,6 @@ export const MainLayout: React.FC = () => {
           skuCount={processedDataInfo?.skuList ? new Set(processedDataInfo.skuList).size : (processedDataInfo?.summary?.skuCount || 1)}
           datasetCount={datasetCount}
       />
-      {/* Floating container for Job Monitor and Setup button */}
-      <div
-        className="fixed right-16 z-50 flex flex-row items-center gap-4"
-        style={{ top: `${floatingTop}px` }}
-      >
-        {showFloatingButton && (
-          <ExceptionCenter
-            activeCycle={activeCycle}
-            activeSalesZoneId={processedDataInfo?.salesZoneId}
-            currentStep={currentStep}
-            processedDataInfo={processedDataInfo}
-            skuGroups={skuGroups}
-            forecastResultsLength={forecastResults.length}
-            isOptimizing={optimizationSummary.isOptimizing}
-            onNavigateToStep={setCurrentStep}
-            onOpenQueue={() => setIsQueueOpen(true)}
-          />
-        )}
-        <JobMonitorButton onOpen={() => setIsQueueOpen(true)} />
-        <FloatingSettingsButton
-          {...globalSettings}
-          settingsOpen={settingsOpen}
-          setSettingsOpen={setSettingsOpen}
-          currentDataset={processedDataInfo ? {
-            datasetId: processedDataInfo.datasetId,
-            cycleId: activeCycle?.id,
-            filename: processedDataInfo.datasetId ? `dataset_${processedDataInfo.datasetId}` : undefined,
-            name: processedDataInfo.datasetId ? `dataset_${processedDataInfo.datasetId}` : undefined
-          } : null}
-          selectedSKU={selectedSKU}
-          skuCount={processedDataInfo?.skuList ? new Set(processedDataInfo.skuList).size : (processedDataInfo?.summary?.skuCount || 1)}
-          datasetCount={datasetCount}
-        />
-      </div>
-      {/* Zustand debug panel moved to Debug tab in settings */}
     </>
   );
 };

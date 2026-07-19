@@ -3,10 +3,21 @@ import React, { useState, useMemo } from 'react';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
@@ -355,6 +366,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
   const [showSkippedInfo, setShowSkippedInfo] = useState(false);
   const [clearingCompleted, setClearingCompleted] = useState(false);
   const [resettingAll, setResettingAll] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const handleClearCompleted = async () => {
     setClearingCompleted(true);
@@ -391,53 +403,52 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
   };
 
   const handleResetAll = async () => {
-    if (window.confirm('Are you sure you want to reset all optimizations? This action cannot be undone.')) {
-      setResettingAll(true);
-      try {
-        const sessionToken = localStorage.getItem('sessionToken');
-        const response = await apiFetch('/api/jobs/reset', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
-          },
-          body: JSON.stringify({})
-        });
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.error || errorData.details || 'Failed to reset optimizations.');
-        }
-        const result = await response.json();
-        toast({
-          title: 'Optimization queue reset',
-          description: `${result.removed || 0} unfinished entries were removed, ${result.dismissed || 0} finalized entries were hidden, and ${result.cancelled || 0} active jobs were cancelled.`,
-        });
-        // Refresh the optimization status
-        await fetchOptimizations();
-        // Close the dialog
-        onOpenChange(false);
-      } catch (error) {
-        toast({ 
-          title: 'Error', 
-          description: error instanceof Error ? error.message : 'Unknown error', 
-          variant: 'destructive' 
-        });
-      } finally {
-        setResettingAll(false);
+    setConfirmReset(false);
+    setResettingAll(true);
+    try {
+      const sessionToken = localStorage.getItem('sessionToken');
+      const response = await apiFetch('/api/jobs/reset', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {}),
+        },
+        body: JSON.stringify({})
+      });
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || errorData.details || 'Failed to reset optimizations.');
       }
+      const result = await response.json();
+      toast({
+        title: 'Optimization queue reset',
+        description: `${result.removed || 0} unfinished entries were removed, ${result.dismissed || 0} finalized entries were hidden, and ${result.cancelled || 0} active jobs were cancelled.`,
+      });
+      await fetchOptimizations();
+      onOpenChange(false);
+    } catch (error) {
+      toast({
+        title: 'Error',
+        description: error instanceof Error ? error.message : 'Unknown error',
+        variant: 'destructive'
+      });
+    } finally {
+      setResettingAll(false);
     }
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-6xl max-h-[80vh]" forceMount>
-        <DialogHeader>
+    <>
+      <Dialog open={isOpen} onOpenChange={onOpenChange}>
+      <DialogContent className="flex min-h-[min(560px,calc(100vh-2rem))] max-h-[calc(100vh-2rem)] max-w-6xl grid-rows-none flex-col gap-0 overflow-hidden p-0" forceMount>
+        <DialogHeader className="shrink-0 border-b border-slate-200 px-6 py-5 pr-14">
           <DialogTitle className="flex items-center gap-2">
-            <Settings className="h-5 w-5" />
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700"><Settings className="h-4 w-4" /></span>
             Optimization Queue
           </DialogTitle>
+          <DialogDescription>Monitor work by exception. Failed and ineligible evaluations remain visible with their reason.</DialogDescription>
         </DialogHeader>
-        <div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">
           {isLoading ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
@@ -451,9 +462,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
           ) : (
             <>
               {/* Summary stats */}
-              <div className="grid grid-cols-5 gap-4 mb-6">
-                <Card>
-                  <CardContent className="p-4">
+              <div className="mb-6 grid overflow-hidden rounded-xl border border-slate-200 bg-white sm:grid-cols-5 sm:divide-x">
+                <div className="p-4">
                     <div className="flex items-center gap-2">
                       <Loader2 className="h-4 w-4 text-blue-500" />
                       <span className="text-sm text-gray-600">Active</span>
@@ -461,10 +471,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                     <div className="text-2xl font-bold text-blue-600">
                       {summary.pending + summary.running}
                     </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-4">
+                </div>
+                <div className="border-t p-4 sm:border-t-0">
                     <div className="flex items-center gap-2">
                       <CheckCircle className="h-4 w-4 text-green-500" />
                       <span className="text-sm text-gray-600">Completed</span>
@@ -472,10 +480,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                     <div className="text-2xl font-bold text-green-600">
                       {summary.completed}
                     </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-4">
+                </div>
+                <div className="border-t p-4 sm:border-t-0">
                     <div className="flex items-center gap-2">
                       <SkipForward className="h-4 w-4 text-orange-500" />
                       <span className="text-sm text-gray-600">Not run</span>
@@ -483,10 +489,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                     <div className="text-2xl font-bold text-orange-600">
                       {summary.skipped || 0}
                     </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-4">
+                </div>
+                <div className="border-t p-4 sm:border-t-0">
                     <div className="flex items-center gap-2">
                       <XCircle className="h-4 w-4 text-red-500" />
                       <span className="text-sm text-gray-600">Failed</span>
@@ -494,10 +498,8 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                     <div className="text-2xl font-bold text-red-600">
                       {summary.failed}
                     </div>
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardContent className="p-4">
+                </div>
+                <div className="border-t p-4 sm:border-t-0">
                     <div className="flex items-center gap-2">
                       <FileText className="h-4 w-4 text-gray-500" />
                       <span className="text-sm text-gray-600">Total</span>
@@ -505,8 +507,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                     <div className="text-2xl font-bold text-gray-600">
                       {summary.total}
                     </div>
-                  </CardContent>
-                </Card>
+                </div>
               </div>
 
               {/* Overall progress */}
@@ -659,7 +660,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                 </TabsContent>
               </Tabs>
 
-              <DialogFooter className="flex justify-between mt-4">
+              <DialogFooter className="sticky bottom-0 mt-5 flex border-t border-slate-200 bg-white/95 py-4 backdrop-blur sm:justify-between">
                 <div className="flex gap-2">
                   <Button
                     variant="outline"
@@ -673,7 +674,7 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
                   </Button>
                   <Button
                     variant="outline"
-                    onClick={handleResetAll}
+                    onClick={() => setConfirmReset(true)}
                     disabled={skuGroups.length === 0 || resettingAll || clearingCompleted}
                   >
                     {resettingAll
@@ -690,6 +691,21 @@ export const OptimizationQueue: React.FC<OptimizationQueueProps> = ({
           )}
         </div>
       </DialogContent>
-    </Dialog>
+      </Dialog>
+      <AlertDialog open={confirmReset} onOpenChange={setConfirmReset}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Reset the optimization queue?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Unfinished entries will be removed, active work will be cancelled, and terminal entries will be dismissed. Finalized forecasts remain protected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep queue</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleResetAll()}>Reset queue</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 };

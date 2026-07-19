@@ -44,6 +44,7 @@ for (const script of [
   'test:forecast-review',
   'test:explore-aggregation',
   'test:exception-center',
+  'test:enterprise-ui',
   'test:admin-portal-ui',
   'test:admin-portal',
   'test:optimization-migration',

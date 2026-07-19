@@ -87,17 +87,18 @@ export const FloatingSettingsButton: React.FC<FloatingSettingsButtonProps> = (pr
       <Dialog open={props.settingsOpen} onOpenChange={props.setSettingsOpen}>
         <DialogTrigger asChild>
           <Button 
-            variant="ghost" 
-            size="icon" 
-            className="flex items-center justify-center w-12 h-12 rounded-full border-2 bg-white border-blue-700 text-blue-700 hover:bg-blue-50 hover:border-blue-800 hover:text-blue-800 transition-all duration-300 hover:scale-105 shadow-lg" 
-            style={{ padding: 0 }}
+            variant="outline"
+            size="sm"
+            className="h-9 gap-2 border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            aria-label="Forecast settings"
           >
             <Settings className="h-5 w-5" />
+            <span className="hidden xl:inline">Settings</span>
           </Button>
         </DialogTrigger>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Global Forecast Settings</DialogTitle>
+            <DialogTitle>Workspace settings</DialogTitle>
           </DialogHeader>
           <Tabs defaultValue="settings">
             <TabsList className="w-full grid grid-cols-3 mb-4">

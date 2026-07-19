@@ -1235,142 +1235,34 @@ const SetupWizard: React.FC = () => {
             }
           />
           
-          {/* Professional Progress Bar */}
-          <div className="border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-              {/* Progress Bar */}
-              <div className="mb-6">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex-1 bg-gray-200 dark:bg-gray-700 rounded-full h-2 mr-4 overflow-hidden">
-                    <div 
-                      className="bg-gradient-to-r from-blue-500 to-blue-600 h-2 rounded-full transition-all duration-700 ease-out shadow-sm"
-                      style={{ width: `${((currentStep + 1) / steps.length) * 100}%` }}
-                    />
-                  </div>
-                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300 whitespace-nowrap bg-gray-100 dark:bg-gray-700 px-3 py-1 rounded-full">
-                    {currentStep + 1} / {steps.length}
-                  </span>
+          <div className="border-t border-slate-200 bg-white">
+            <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
+              <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600">Step {currentStep + 1} of {steps.length}</p>
+                  <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">{steps[currentStep]?.title}</h2>
+                  <p className="mt-1 text-sm leading-5 text-slate-600">{steps[currentStep]?.description}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  {(storeData?.orgStructure?.csvImportData?.csvFileName ||
+                    storeData?.orgStructure?.multipleCsvImport?.importedCsvs?.length > 0) && (
+                    <Button variant="outline" size="sm" onClick={() => setShowImportedCsvList(true)} className="hidden gap-2 sm:flex">
+                      <FileText className="h-4 w-4" /> Imported files
+                    </Button>
+                  )}
+                  <Button variant="outline" size="sm" onClick={() => setShowStepNavigation(true)} className="gap-2">
+                    <Menu className="h-4 w-4" /> <span className="hidden sm:inline">All setup steps</span>
+                  </Button>
                 </div>
               </div>
-              
-              {/* Current Step Title */}
-              <div className="flex items-center justify-between">
-                <div className="flex-1">
-                  <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100 transition-all duration-300">
-                    {steps[currentStep]?.title}
-                  </h2>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-2 leading-relaxed">
-                    {steps[currentStep]?.description}
-                  </p>
+              <div className="mt-4 flex items-center gap-3">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-blue-600 transition-[width] duration-500"
+                    style={{ width: `${((currentStep + 1) / steps.length) * 100}%` }}
+                  />
                 </div>
-                
-                {/* Step Navigation Icon and Indicators */}
-                <div className="flex items-center space-x-3 ml-6">
-                  {/* CSV Files Button - Show only when there are imported CSVs */}
-                  {(storeData?.orgStructure?.csvImportData?.csvFileName || 
-                  (storeData?.orgStructure?.multipleCsvImport?.importedCsvs && 
-                   storeData.orgStructure.multipleCsvImport.importedCsvs.length > 0)) && (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setShowImportedCsvList(true)}
-                            className="p-2 h-8 w-8 text-blue-600 hover:text-blue-700 animate-pulse" // shadow-lg"
-                          >
-                            <FileText className="h-4 w-4 drop-shadow-sm" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>Imported CSV Files ({storeData?.orgStructure?.multipleCsvImport?.importedCsvs?.length || 1})</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                  
-                  {/* Inactive Divisions Indicator */}
-                  {divisions.some(division => division.is_active === false) && (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="p-2 h-8 w-8 text-orange-600 hover:text-orange-700 animate-pulse"
-                          >
-                            <Building2 className="h-4 w-4 drop-shadow-sm" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>Inactive Divisions ({divisions.filter(division => division.is_active === false).length})</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                  
-                  {/* Inactive Clusters Indicator */}
-                  {clusters.some(cluster => cluster.is_active === false) && (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="p-2 h-8 w-8 text-orange-600 hover:text-orange-700 animate-pulse"
-                          >
-                            <MapPin className="h-4 w-4 drop-shadow-sm" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>Inactive Clusters ({clusters.filter(cluster => cluster.is_active === false).length})</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                  
-                  <TooltipProvider>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => setShowStepNavigation(true)}
-                          className="p-2 h-8 w-8 text-gray-500 hover:text-gray-700 hover:bg-gray-100 dark:text-gray-400 dark:hover:text-gray-200 dark:hover:bg-gray-700"
-                        >
-                          <Menu className="h-4 w-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        <p>Step navigation</p>
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
-                  
-                  {/* Step Indicator Dots */}
-                  <div className="flex items-center space-x-1.5">
-                    {steps.map((step, index) => {
-                      const healthStatus = index === steps.length - 1
-                        ? (setupHealth.some(item => item.status === 'incomplete') ? 'incomplete' : 'complete')
-                        : getStepHealthStatus(setupHealth, index);
-                      return (
-                      <div
-                        key={index}
-                        className={`w-2.5 h-2.5 rounded-full transition-all duration-300 ${
-                          index === currentStep
-                            ? 'bg-blue-600 scale-125 shadow-md'
-                            : healthStatus === 'complete'
-                            ? 'bg-green-500 shadow-sm'
-                            : healthStatus === 'warning'
-                            ? 'bg-amber-400 shadow-sm'
-                            : 'bg-gray-300 dark:bg-gray-600'
-                        }`}
-                        title={`${step.title} - ${step.description}`}
-                      />
-                      );
-                    })}
-                  </div>
-                </div>
+                <span className="text-xs font-medium tabular-nums text-slate-500">{Math.round(((currentStep + 1) / steps.length) * 100)}%</span>
               </div>
             </div>
           </div>

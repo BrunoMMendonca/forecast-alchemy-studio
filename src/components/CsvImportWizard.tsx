@@ -2359,6 +2359,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
           })() : undefined}
           clusters={context === 'setup' ? setupWizardStore.clusters : undefined}
           disableImport={disableImport}
+          compact={compact}
           onLoadDataset={async (dataset) => {
             // Fetch the dataset from the backend using dataset ID
             const loadSessionToken = localStorage.getItem('sessionToken');

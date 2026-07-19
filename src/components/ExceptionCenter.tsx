@@ -44,6 +44,7 @@ export interface ExceptionItem {
 }
 
 interface ExceptionCenterProps {
+  compact?: boolean;
   activeCycle: ForecastCycle | null;
   activeSalesZoneId?: number | null;
   currentStep: number;
@@ -251,6 +252,7 @@ const buildExceptionItems = ({
 };
 
 export const ExceptionCenter: React.FC<ExceptionCenterProps> = ({
+  compact = false,
   activeCycle,
   activeSalesZoneId,
   currentStep,
@@ -305,7 +307,7 @@ export const ExceptionCenter: React.FC<ExceptionCenterProps> = ({
           type="button"
           variant="outline"
           size="sm"
-          className={`gap-2 rounded-full shadow-sm ${badgeTone}`}
+          className={`h-9 gap-2 ${badgeTone}`}
           onClick={() => setOpen(true)}
           aria-label="Open exception center"
         >
@@ -314,9 +316,16 @@ export const ExceptionCenter: React.FC<ExceptionCenterProps> = ({
           ) : (
             <BellRing className="h-4 w-4" />
           )}
-          {exceptions.length === 0 ? 'No exceptions' : `${exceptions.length} exception${exceptions.length === 1 ? '' : 's'}`}
+          <span className={compact ? 'hidden xl:inline' : ''}>
+            {exceptions.length === 0 ? 'No exceptions' : 'Exceptions'}
+          </span>
+          {exceptions.length > 0 && (
+            <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-slate-900 px-1.5 text-[10px] font-semibold text-white">
+              {exceptions.length > 99 ? '99+' : exceptions.length}
+            </span>
+          )}
         </Button>
-        {currentStepExceptions.length > 0 && (
+        {!compact && currentStepExceptions.length > 0 && (
           <div className="max-w-xs rounded-lg border border-amber-200 bg-white px-3 py-2 text-xs text-amber-900 shadow-sm">
             <span className="font-medium">This step has {currentStepExceptions.length} exception{currentStepExceptions.length === 1 ? '' : 's'}.</span>
             {' '}Open the center to resolve the next one.

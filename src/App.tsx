@@ -8,6 +8,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { OptimizationStatusProvider } from '@/contexts/OptimizationStatusContext';
 import { LazyRouteBoundary } from '@/components/LazyRouteBoundary';
 import { SupportModeBanner } from '@/components/admin/SupportModeBanner';
+import { LoadingScreen } from '@/components/LoadingScreen';
 import { create } from 'zustand';
 
 const Index = lazy(() => import('@/pages/Index'));
@@ -84,14 +85,7 @@ const ForecastGuard: React.FC<{
   }, [refreshSetupStatus]);
 
   if (isChecking) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-slate-50 to-blue-100">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-slate-600">Checking setup status...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen message="Checking organization setup…" />;
   }
 
   // Only redirect to setup if setup is required AND wizard is accessible
@@ -214,14 +208,7 @@ const App = () => {
   };
 
   if (isLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-slate-50 to-blue-100">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-slate-600">Loading...</p>
-        </div>
-      </div>
-    );
+    return <LoadingScreen message="Loading Forecast Alchemy…" />;
   }
 
   return (

@@ -1,295 +1,213 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowRight,
+  BarChart3,
+  Check,
+  Database,
+  FileCheck2,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Workflow,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { ArrowRight, BarChart3, Brain, TrendingUp, Users, Shield, Zap, Upload, Server } from 'lucide-react';
-import { motion } from 'framer-motion'; // For animations
-import { FaQuoteLeft, FaTwitter, FaLinkedin } from 'react-icons/fa'; // Corrected import
+
+const workflow = [
+  { number: '01', title: 'Bring your structure', copy: 'Map one CSV into divisions, sales zones, products, and reusable attributes.' },
+  { number: '02', title: 'Evaluate the evidence', copy: 'Clean demand history and compare models with backtests and diagnostics.' },
+  { number: '03', title: 'Review the exceptions', copy: 'Focus planners on material risks, overrides, and decisions that need attention.' },
+  { number: '04', title: 'Finalize with control', copy: 'Approve each sales-zone workstream with a complete, versioned audit trail.' },
+];
 
 const Index = () => {
   const navigate = useNavigate();
 
-  const handleGetStarted = () => {
-    navigate('/onboarding');
-  };
-
-  // Animation variants
-  const fadeInUp = {
-    initial: { opacity: 0, y: 60 },
-    animate: { opacity: 1, y: 0 },
-    transition: { duration: 0.6 }
-  };
-
-  const stagger = {
-    animate: { transition: { staggerChildren: 0.1 } }
-  };
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-cyan-50 to-indigo-100 overflow-hidden">
-      {/* Header with Glassmorphism */}
-      <header className="bg-white/70 backdrop-blur-md border-b border-cyan-200/50 sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center py-4">
-            <motion.div
-              className="flex items-center"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.2, duration: 0.5 }}
-            >
-              <span className="text-3xl md:text-4xl font-extrabold text-black" style={{ fontFamily: 'GetVoIP Grotesque' }}>
-                FORECAST ALCHEMY
-              </span>
-            </motion.div>
-            <Button
-              variant="outline"
-              className="border-indigo-500 text-indigo-700 hover:bg-indigo-50 transition-all duration-300"
-              onClick={handleGetStarted}
-            >
-              Get Started
-              <ArrowRight className="ml-2 h-5 w-5" />
-            </Button>
+    <div className="min-h-svh bg-white text-slate-950">
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-5 sm:px-8">
+          <a href="/" className="flex items-center gap-3" aria-label="Forecast Alchemy home">
+            <img src="/forecast_alchemy_logo.svg" alt="" className="h-9 w-9" />
+            <div>
+              <p className="text-sm font-semibold tracking-tight">Forecast Alchemy</p>
+              <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-slate-400">Demand planning</p>
+            </div>
+          </a>
+          <nav className="hidden items-center gap-7 text-sm text-slate-600 md:flex" aria-label="Main navigation">
+            <a className="hover:text-slate-950" href="#workflow">Workflow</a>
+            <a className="hover:text-slate-950" href="#exceptions">Planning by exception</a>
+            <a className="hover:text-slate-950" href="#governance">Governance</a>
+          </nav>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={() => navigate('/login')}>Log in</Button>
+            <Button onClick={() => navigate('/onboarding')}>Get started <ArrowRight className="h-4 w-4" /></Button>
           </div>
         </div>
       </header>
 
-      {/* Hero Section with Video Background */}
-      <section className="py-20 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
-        <div className="absolute inset-0 z-0">
-          <video
-            autoPlay
-            muted
-            loop
-            className="w-full h-full object-cover opacity-20"
-          >
-            <source src="/forecast_video.mp4" type="video/mp4" />
-          </video>
-        </div>
-        <div className="max-w-7xl mx-auto text-center relative z-10">
-          <motion.div className="mb-12" {...fadeInUp}>
-            <img
-              src="/forecast_alchemy_logo.svg"
-              alt="Forecast Alchemy Studio"
-              className="h-72 md:h-96 w-auto mx-auto filter drop-shadow-lg"
-            />
-          </motion.div>
-          <motion.h1
-            className="text-5xl md:text-7xl font-extrabold text-gray-900 mb-6 leading-tight"
-            {...fadeInUp}
-            transition={{ delay: 0.2 }}
-          >
-            Transform Data into<br /><span className="text-indigo-600">Actionable Forecasts</span>
-          </motion.h1>
-          <motion.p
-            className="text-xl md:text-2xl text-gray-700 mb-10 max-w-4xl mx-auto"
-            {...fadeInUp}
-            transition={{ delay: 0.3 }}
-          >
-            Revolutionize your S&OP planning with AI-powered optimization, no integration hassles, and enterprise-grade accuracy.
-          </motion.p>
-          <motion.div
-            className="flex flex-col sm:flex-row gap-6 justify-center"
-            {...stagger}
-          >
-            <Button
-              size="lg"
-              className="text-lg px-10 py-6 bg-gradient-to-r from-cyan-500 to-indigo-600 text-white hover:from-cyan-600 hover:to-indigo-700 transition-all duration-300 shadow-lg hover:shadow-xl"
-              onClick={handleGetStarted}
-            >
-              Start Free Trial
-              <ArrowRight className="ml-2 h-6 w-6" />
-            </Button>
-            <Button
-              variant="outline"
-              size="lg"
-              className="text-lg px-10 py-6 border-indigo-500 text-indigo-700 hover:bg-indigo-50 hover:border-indigo-600 transition-all duration-300"
-            >
-              Watch Demo
-            </Button>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Features Section with Staggered Grid */}
-      <section className="py-24 px-4 sm:px-6 lg:px-8 bg-gradient-to-br from-teal-50 to-blue-50">
-        <div className="max-w-7xl mx-auto">
-          <motion.div className="text-center mb-16" {...fadeInUp}>
-            <h2 className="text-4xl md:text-5xl font-extrabold text-gray-900 mb-4">
-              Why Choose Forecast Alchemy?
-            </h2>
-            <p className="text-lg text-gray-700 max-w-3xl mx-auto">
-              Cutting-edge features designed for businesses of all sizes, from startups to enterprises.
-            </p>
-          </motion.div>
-
-          <motion.div
-            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8"
-            {...stagger}
-          >
-            {/* No Integration Needed - Highlighted */}
-            <motion.div
-              className="bg-gradient-to-br from-emerald-50 to-green-100 p-8 rounded-xl shadow-xl border-2 border-emerald-300 relative overflow-hidden"
-              whileHover={{ scale: 1.05, transition: { duration: 0.3 } }}
-            >
-              <div className="w-16 h-16 bg-emerald-200 rounded-full flex items-center justify-center mb-6 animate-pulse">
-                <Upload className="h-8 w-8 text-emerald-700" />
+      <main>
+        <section className="overflow-hidden border-b border-slate-200 bg-slate-50">
+          <div className="mx-auto grid max-w-7xl items-center gap-14 px-5 py-20 sm:px-8 lg:grid-cols-[0.92fr_1.08fr] lg:py-28">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
+                <Sparkles className="h-3.5 w-3.5" /> Management by exception
               </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-3">No Integration Needed</h3>
-              <p className="text-gray-700 mb-4">
-                Upload your CSV and forecast instantly. Skip costly ERP integrations.
+              <h1 className="mt-6 max-w-2xl text-5xl font-semibold leading-[1.05] tracking-[-0.045em] text-slate-950 sm:text-6xl">
+                Make every forecast a controlled business decision.
+              </h1>
+              <p className="mt-6 max-w-xl text-lg leading-8 text-slate-600">
+                Forecast Alchemy gives demand-planning teams one workflow for data quality, model evidence, exception review, and auditable finalization.
               </p>
-              <div className="text-sm text-emerald-800 bg-emerald-200/80 px-4 py-2 rounded-full">
-                Save <strong>$50K+</strong> and <strong>Months </strong>of integration time
-
-
+              <div className="mt-9 flex flex-col gap-3 sm:flex-row">
+                <Button size="lg" onClick={() => navigate('/onboarding')}>Create your workspace <ArrowRight className="h-4 w-4" /></Button>
+                <Button size="lg" variant="outline" onClick={() => navigate('/login')}>Open an existing workspace</Button>
               </div>
-              <span className="absolute top-2 right-2 bg-emerald-500 text-white text-xs px-2 py-1 rounded-full">Key Benefit</span>
-            </motion.div>
-
-            <motion.div
-              className="bg-white p-6 rounded-xl shadow-md border border-gray-200"
-              whileHover={{ scale: 1.03, boxShadow: "0 10px 20px rgba(0,0,0,0.1)" }}
-            >
-              <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mb-6">
-                <Brain className="h-8 w-8 text-blue-700" />
+              <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3 text-sm text-slate-600">
+                {['Scoped workspaces', 'Model diagnostics', 'Versioned approvals'].map(item => (
+                  <span key={item} className="flex items-center gap-2"><Check className="h-4 w-4 text-emerald-600" />{item}</span>
+                ))}
               </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-3">AI Optimization</h3>
-              <p className="text-gray-700">
-                AI finds the best models and parameters for your data.
-              </p>
-            </motion.div>
+            </div>
 
-            <motion.div
-              className="bg-white p-6 rounded-xl shadow-md border border-gray-200"
-              whileHover={{ scale: 1.03, boxShadow: "0 10px 20px rgba(0,0,0,0.1)" }}
-            >
-              <div className="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mb-6">
-                <BarChart3 className="h-8 w-8 text-green-700" />
+            <div className="relative">
+              <div className="absolute -inset-14 -z-0 rounded-full bg-blue-200/40 blur-3xl" />
+              <div className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_80px_-32px_rgba(15,23,42,0.35)]">
+                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+                  <div>
+                    <p className="text-sm font-semibold">July demand plan</p>
+                    <p className="mt-0.5 text-xs text-slate-500">Consumer Products · 3 sales zones</p>
+                  </div>
+                  <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700">6 exceptions</span>
+                </div>
+                <div className="grid sm:grid-cols-[180px_1fr]">
+                  <div className="border-b border-slate-200 bg-slate-50 p-4 sm:border-b-0 sm:border-r">
+                    <p className="px-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Workflow</p>
+                    <div className="mt-3 space-y-1.5">
+                      {[
+                        ['Data', Database, true],
+                        ['Clean', Check, true],
+                        ['Explore', BarChart3, true],
+                        ['Optimize', Sparkles, true],
+                        ['Review', Search, false],
+                        ['Finalize', FileCheck2, false],
+                      ].map(([label, Icon, done]) => {
+                        const ItemIcon = Icon as typeof Database;
+                        return (
+                          <div key={String(label)} className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium ${label === 'Review' ? 'bg-blue-600 text-white' : 'text-slate-600'}`}>
+                            <ItemIcon className="h-3.5 w-3.5" />
+                            <span className="flex-1">{String(label)}</span>
+                            {done ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="p-5">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-[0.12em] text-blue-600">Review exceptions</p>
+                        <h2 className="mt-1 text-lg font-semibold">Decisions requiring attention</h2>
+                      </div>
+                      <span className="rounded-md border px-2 py-1 text-[10px] font-medium text-slate-500">Portugal</span>
+                    </div>
+                    <div className="mt-5 space-y-3">
+                      {[
+                        ['High positive bias', 'SKU-ALPHA-001', '12.8%', 'high'],
+                        ['Model changed', 'SKU-DELTA-004', 'Baseline → ETS', 'medium'],
+                        ['Low interval coverage', 'SKU-HOTEL-008', '71%', 'medium'],
+                      ].map(([title, sku, value, severity]) => (
+                        <div key={sku} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3.5">
+                          <div className={`rounded-lg p-2 ${severity === 'high' ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-600'}`}>
+                            <AlertTriangle className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium">{title}</p>
+                            <p className="mt-0.5 text-xs text-slate-500">{sku}</p>
+                          </div>
+                          <p className="text-xs font-semibold text-slate-700">{value}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-5 flex items-center justify-between rounded-xl bg-slate-950 px-4 py-3 text-white">
+                      <div><p className="text-xs font-medium">87 decisions ready</p><p className="mt-0.5 text-[10px] text-slate-400">Routine selections handled</p></div>
+                      <span className="text-xs font-semibold text-blue-300">Review next →</span>
+                    </div>
+                  </div>
+                </div>
               </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-3">Multi-Model Analysis</h3>
-              <p className="text-gray-700">
-                Compare ARIMA, SARIMA, and more side-by-side.
-              </p>
-            </motion.div>
-
-            <motion.div
-              className="bg-white p-6 rounded-xl shadow-md border border-gray-200"
-              whileHover={{ scale: 1.03, boxShadow: "0 10px 20px rgba(0,0,0,0.1)" }}
-            >
-              <div className="w-16 h-16 bg-purple-100 rounded-full flex items-center justify-center mb-6">
-                <TrendingUp className="h-8 w-8 text-purple-700" />
-              </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-3">S&OP Integration</h3>
-              <p className="text-gray-700">
-                Align with your S&OP cycles for strategic planning.
-              </p>
-            </motion.div>
-
-            <motion.div
-              className="bg-white p-6 rounded-xl shadow-md border border-gray-200"
-              whileHover={{ scale: 1.03, boxShadow: "0 10px 20px rgba(0,0,0,0.1)" }}
-            >
-              <div className="w-16 h-16 bg-orange-100 rounded-full flex items-center justify-center mb-6">
-                <Users className="h-8 w-8 text-orange-700" />
-              </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-3">Multi-Tenant</h3>
-              <p className="text-gray-700">
-                Manage complex hierarchies with ease.
-              </p>
-            </motion.div>
-
-            <motion.div
-              className="bg-white p-6 rounded-xl shadow-md border border-gray-200"
-              whileHover={{ scale: 1.03, boxShadow: "0 10px 20px rgba(0,0,0,0.1)" }}
-            >
-              <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mb-6">
-                <Shield className="h-8 w-8 text-red-700" />
-              </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-3">Enterprise Security</h3>
-              <p className="text-gray-700">
-                Secure access with role-based controls.
-              </p>
-            </motion.div>
-
-            <motion.div
-              className="bg-white p-6 rounded-xl shadow-md border border-gray-200"
-              whileHover={{ scale: 1.03, boxShadow: "0 10px 20px rgba(0,0,0,0.1)" }}
-            >
-              <div className="w-16 h-16 bg-yellow-100 rounded-full flex items-center justify-center mb-6">
-                <Zap className="h-8 w-8 text-yellow-700" />
-              </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-3">Lightning Fast</h3>
-              <p className="text-gray-700">
-                Optimized for large datasets with caching.
-              </p>
-            </motion.div>
-
-            <motion.div
-              className="bg-white p-6 rounded-xl shadow-md border border-gray-200"
-              whileHover={{ scale: 1.03, boxShadow: "0 10px 20px rgba(0,0,0,0.1)" }}
-            >
-              <div className="w-16 h-16 bg-teal-100 rounded-full flex items-center justify-center mb-6">
-                <Server className="h-8 w-8 text-teal-700" />
-              </div>
-              <h3 className="text-2xl font-bold text-gray-900 mb-3">Scalable Infrastructure</h3>
-              <p className="text-gray-700">
-                Handle millions of data points effortlessly.
-              </p>
-            </motion.div>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* CTA Section with Glassmorphism */}
-      <section className="py-24 px-4 sm:px-6 lg:px-8 bg-white/30 backdrop-blur-md">
-        <div className="max-w-4xl mx-auto text-center">
-          <motion.h2
-            className="text-4xl md:text-5xl font-extrabold text-gray-900 mb-6"
-            {...fadeInUp}
-          >
-            Ready to Revolutionize Your Forecasting?
-          </motion.h2>
-          <motion.p
-            className="text-lg text-gray-700 mb-10 max-w-2xl mx-auto"
-            {...fadeInUp}
-            transition={{ delay: 0.2 }}
-          >
-            Join industry leaders who trust Forecast Alchemy for precise, actionable insights.
-          </motion.p>
-          <motion.div {...fadeInUp} transition={{ delay: 0.3 }}>
-            <Button
-              size="lg"
-              className="text-lg px-10 py-6 bg-gradient-to-r from-cyan-500 to-indigo-600 text-white hover:from-cyan-600 hover:to-indigo-700 shadow-lg hover:shadow-xl transition-all duration-300"
-              onClick={handleGetStarted}
-            >
-              Get Started Now
-              <ArrowRight className="ml-2 h-6 w-6" />
-            </Button>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* Footer with Testimonials and Socials */}
-      <footer className="bg-gray-900 text-white py-12 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto text-center">
-          <motion.div className="mb-6" {...fadeInUp}>
-            <FaQuoteLeft className="h-8 w-8 text-cyan-400 mx-auto mb-4" />
-            <p className="text-lg italic text-gray-300 max-w-xl mx-auto">
-              "Forecast Alchemy transformed our demand planning—accurate forecasts with zero integration hassle!"
-              <span className="block mt-2 font-semibold text-white">- Acme Corp</span>
-            </p>
-          </motion.div>
-          <div className="flex justify-center gap-6 mb-6">
-            <a href="https://twitter.com" target="_blank" rel="noopener noreferrer">
-              <FaTwitter className="h-6 w-6 text-gray-400 hover:text-cyan-400 transition-colors" />
-            </a>
-            <a href="https://linkedin.com" target="_blank" rel="noopener noreferrer">
-              <FaLinkedin className="h-6 w-6 text-gray-400 hover:text-cyan-400 transition-colors" />
-            </a>
+            </div>
           </div>
-          <p className="text-sm text-gray-500">
-            © 2025 Forecast Alchemy Studio. All rights reserved. |{' '}
-            <a href="/terms" className="underline hover:text-cyan-400">Terms</a> |{' '}
-            <a href="/privacy" className="underline hover:text-cyan-400">Privacy</a>
-          </p>
+        </section>
+
+        <section id="exceptions" className="mx-auto grid max-w-7xl gap-10 px-5 py-20 sm:px-8 lg:grid-cols-[0.75fr_1.25fr] lg:py-24">
+          <div>
+            <p className="enterprise-kicker">Attention is scarce</p>
+            <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Manage the exceptions, not every line.</h2>
+            <p className="mt-4 text-base leading-7 text-slate-600">Routine work stays visible but quiet. Material risks, stale inputs, model changes, and blocked approvals rise to the top with a reason and a clear next action.</p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-3">
+            {[
+              { icon: AlertTriangle, title: 'Prioritized work', copy: 'Severity, business impact, and workflow status guide planner attention.' },
+              { icon: BarChart3, title: 'Evidence in context', copy: 'Backtests, bias, intervals, and baseline comparisons sit beside the decision.' },
+              { icon: Workflow, title: 'Fewer handoffs', copy: 'Move from import to approval inside one scoped, stateful workflow.' },
+            ].map(({ icon: Icon, title, copy }) => (
+              <article key={title} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <div className="inline-flex rounded-lg bg-blue-50 p-2.5 text-blue-700"><Icon className="h-5 w-5" /></div>
+                <h3 className="mt-5 font-semibold">{title}</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-600">{copy}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section id="workflow" className="border-y border-slate-200 bg-slate-950 py-20 text-white lg:py-24">
+          <div className="mx-auto max-w-7xl px-5 sm:px-8">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-blue-300">One planning workflow</p>
+            <h2 className="mt-3 max-w-2xl text-3xl font-semibold tracking-tight sm:text-4xl">From source data to a defensible forecast.</h2>
+            <div className="mt-12 grid gap-px overflow-hidden rounded-2xl border border-white/10 bg-white/10 md:grid-cols-4">
+              {workflow.map(item => (
+                <article key={item.number} className="bg-slate-950 p-6">
+                  <p className="text-xs font-semibold text-blue-300">{item.number}</p>
+                  <h3 className="mt-8 font-semibold">{item.title}</h3>
+                  <p className="mt-3 text-sm leading-6 text-slate-400">{item.copy}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        <section id="governance" className="mx-auto grid max-w-7xl items-center gap-12 px-5 py-20 sm:px-8 lg:grid-cols-2 lg:py-24">
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-8">
+            <div className="grid gap-4 sm:grid-cols-2">
+              {[
+                ['Immutable inputs', 'Every imported version remains traceable.'],
+                ['Scoped access', 'Roles follow company, division, and sales-zone boundaries.'],
+                ['Recorded overrides', 'Decisions retain actor, reason, and before/after values.'],
+                ['Independent approval', 'Finalize each included sales zone when it is ready.'],
+              ].map(([title, copy]) => (
+                <div key={title} className="rounded-xl border border-slate-200 bg-white p-5">
+                  <ShieldCheck className="h-5 w-5 text-emerald-600" />
+                  <p className="mt-4 text-sm font-semibold">{title}</p>
+                  <p className="mt-1.5 text-xs leading-5 text-slate-500">{copy}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div>
+            <p className="enterprise-kicker">Governed by design</p>
+            <h2 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Confidence comes from knowing what changed.</h2>
+            <p className="mt-5 text-base leading-7 text-slate-600">Cycle-specific inputs, configurations, jobs, selections, overrides, and finalizations stay attached to the decision they produced—not hidden in mutable dataset history.</p>
+            <Button className="mt-8" onClick={() => navigate('/onboarding')}>Set up your organization <ArrowRight className="h-4 w-4" /></Button>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-slate-200 bg-slate-50">
+        <div className="mx-auto flex max-w-7xl flex-col gap-4 px-5 py-8 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+          <div className="flex items-center gap-2"><img src="/forecast_alchemy_logo.svg" alt="" className="h-6 w-6" /><span className="font-medium text-slate-700">Forecast Alchemy</span></div>
+          <p>Controlled demand planning · © 2026</p>
         </div>
       </footer>
     </div>

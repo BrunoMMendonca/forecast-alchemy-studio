@@ -27,14 +27,14 @@ const AdminPortal: React.FC<{ user?: any }> = ({ user }) => {
   };
 
   return (
-    <div className="flex h-screen min-h-0 flex-col bg-slate-100">
-      <header className="border-b bg-white shadow-sm">
+    <div className="flex h-svh min-h-0 flex-col bg-slate-50">
+      <header className="border-b border-slate-200 bg-white">
         <ApplicationTopBar
           user={user}
           onLogout={logout}
           headerContent={
             <div className="flex items-center gap-2">
-              <span className="hidden items-center gap-1 rounded-full bg-violet-100 px-3 py-1 text-xs font-semibold text-violet-700 sm:flex">
+              <span className="hidden items-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-1 text-xs font-medium text-violet-700 sm:flex">
                 <Shield className="h-3.5 w-3.5" /> Platform admin
               </span>
               <Button variant="outline" size="sm" onClick={() => navigate('/forecast')}>
@@ -45,10 +45,10 @@ const AdminPortal: React.FC<{ user?: any }> = ({ user }) => {
         />
       </header>
       <div className="flex min-h-0 flex-1">
-        <aside className="relative hidden w-64 shrink-0 border-r bg-slate-950 p-4 text-white md:block">
-          <div className="mb-5 px-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-300">Control plane</p>
-            <p className="mt-1 text-sm text-slate-400">Management by exception</p>
+        <aside className="relative hidden w-60 shrink-0 border-r border-slate-200 bg-white p-3 md:block">
+          <div className="mb-3 border-b border-slate-100 px-3 pb-4 pt-2">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Control plane</p>
+            <p className="mt-1 text-sm font-medium text-slate-800">Management by exception</p>
           </div>
           <nav className="space-y-1" aria-label="Platform administration">
             {links.map(({ to, end, label, icon: Icon }) => (
@@ -57,22 +57,22 @@ const AdminPortal: React.FC<{ user?: any }> = ({ user }) => {
                 to={to}
                 end={end}
                 className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${
-                  isActive ? 'bg-blue-600 font-medium text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                  isActive ? 'bg-blue-50 font-medium text-blue-800' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'
                 }`}
               >
                 <Icon className="h-4 w-4" /> {label}
               </NavLink>
             ))}
           </nav>
-          <Button variant="ghost" className="absolute bottom-5 justify-start text-slate-300 hover:bg-slate-800 hover:text-white" onClick={logout}>
+          <Button variant="ghost" className="absolute bottom-5 justify-start text-slate-600 hover:bg-slate-100 hover:text-slate-950" onClick={logout}>
             <LogOut className="mr-2 h-4 w-4" /> Logout
           </Button>
         </aside>
         <div className="min-w-0 flex-1 overflow-y-auto">
-          <div className="border-b bg-white px-4 py-2 md:hidden">
+          <div className="border-b border-slate-200 bg-white px-4 py-2 md:hidden">
             <nav className="flex gap-1 overflow-x-auto" aria-label="Platform administration">
               {links.map(({ to, end, label }) => (
-                <NavLink key={to} to={to} end={end} className={({ isActive }) => `whitespace-nowrap rounded-md px-3 py-2 text-sm ${isActive ? 'bg-slate-900 text-white' : 'text-slate-600'}`}>
+                <NavLink key={to} to={to} end={end} className={({ isActive }) => `whitespace-nowrap rounded-lg px-3 py-2 text-sm ${isActive ? 'bg-blue-50 font-medium text-blue-800' : 'text-slate-600'}`}>
                   {label}
                 </NavLink>
               ))}

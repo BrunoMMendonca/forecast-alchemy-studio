@@ -135,8 +135,12 @@ export const MapStep: React.FC<MapStepProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      <h3 className="text-lg font-semibold">Step 2: Map Columns</h3>
+    <div className={compact ? 'mx-auto max-w-[1480px] space-y-5 pb-16' : 'space-y-6'}>
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600">Step 2 of 2 · Column mapping</p>
+        <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">Map columns</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-600">Confirm the product identifiers, planning scope, dates, and attributes that Forecast Alchemy detected.</p>
+      </div>
       
 
       {aiTransformResult && isAiMapping && (
@@ -151,9 +155,9 @@ export const MapStep: React.FC<MapStepProps> = ({
           </div>
         </div>
       )}
-      <div className="mb-4 space-y-3">
+      <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm md:grid-cols-2">
         <div>
-          <h4 className="font-medium mb-2">Configured Aggregatable Fields</h4>
+          <h4 className="mb-2 text-sm font-medium text-slate-800">Configured aggregatable fields</h4>
           <div className="flex flex-wrap gap-2">
             {configuredAggregatableFields.length > 0 ? (
               configuredAggregatableFields.map(field => (
@@ -173,7 +177,7 @@ export const MapStep: React.FC<MapStepProps> = ({
           </div>
         </div>
         <div>
-        <h4 className="font-medium mb-2">Import-specific Aggregatable Fields</h4>
+        <h4 className="mb-2 text-sm font-medium text-slate-800">Import-specific aggregatable fields</h4>
         <div className="flex flex-wrap gap-2 items-center">
           {customAggTypes.map((type) => (
             <span key={type} className="flex items-center bg-blue-100 text-blue-800 rounded px-2 py-1 text-xs">
@@ -196,7 +200,7 @@ export const MapStep: React.FC<MapStepProps> = ({
           ))}
           <input
             type="text"
-            className="border rounded px-1 py-0.5 text-xs w-32"
+            className="h-7 w-40 rounded-md border bg-white px-2 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             placeholder="Add custom field..."
             onKeyDown={e => {
               if (e.key === 'Enter') {
@@ -215,28 +219,24 @@ export const MapStep: React.FC<MapStepProps> = ({
         </div>
         </div>
       </div>
-      <div className="mb-2 text-sm text-slate-600 text-center">
-        📊 Showing sample of {Math.min(mappingRows.length, mappingRowLimit)} rows from your dataset
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+        <span className="font-medium text-slate-700">Mapping preview · {Math.min(mappingRows.length, mappingRowLimit)} sample row{Math.min(mappingRows.length, mappingRowLimit) === 1 ? '' : 's'}</span>
         {mappingRows.length > mappingRowLimit && (
-          <span className="block text-xs text-slate-500 mt-1">
-            (Total dataset has {mappingRows.length} rows)
+          <span className="text-xs text-slate-500">
+            {mappingRows.length} total rows
           </span>
         )}
+        {hiddenColumnCount > 0 && <span className="text-xs text-slate-500">{hiddenColumnCount} middle period columns hidden · Date role retained</span>}
       </div>
-      {hiddenColumnCount > 0 && (
-        <div className="mb-2 text-center text-xs text-slate-500">
-          Compact mapping view: {hiddenColumnCount} middle period columns are hidden and retain their detected Date role.
-        </div>
-      )}
-      <div className="overflow-hidden border rounded">
+      <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
         <table className="w-full table-fixed text-xs">
           <thead>
             <tr>
               {visibleColumnIndexes.map(i => {
                 const h = mappingHeader[i];
                 return (
-                <th key={i} className="px-2 py-1 bg-slate-100 border-b">
-                  <div className="truncate" title={h}>{h}</div>
+                <th key={i} className="border-b bg-slate-100 px-2 py-2">
+                  <div className="truncate font-semibold text-slate-700" title={h}>{h}</div>
                   <select
                     value={mappingRoles[i] || 'Ignore'}
                     onChange={e => {
@@ -250,7 +250,7 @@ export const MapStep: React.FC<MapStepProps> = ({
                         handleRoleChange(i, e.target.value);
                       }
                     }}
-                    className="mt-1 border rounded px-1 py-0.5 text-xs"
+                    className="mt-1 h-7 max-w-full rounded-md border bg-white px-1.5 text-xs outline-none focus:border-blue-500"
                     disabled={mappingRoles[i] === 'Date'}
                   >
                     {mappingRoles[i] === 'Date' ? (
@@ -284,7 +284,7 @@ export const MapStep: React.FC<MapStepProps> = ({
                 {visibleColumnIndexes.map(colIdx => {
                   const header = mappingHeader[colIdx];
                   return (
-                  <td key={colIdx} className="truncate px-2 py-1.5 text-xs text-slate-700">
+                  <td key={colIdx} className="truncate px-2 py-2.5 text-xs text-slate-700">
                     {safeCellValue(row[header])}
                   </td>
                 )})}
@@ -294,7 +294,7 @@ export const MapStep: React.FC<MapStepProps> = ({
         </table>
             </div>
       
-      <div className="flex justify-between mt-4">
+      <div className="sticky bottom-0 z-10 -mx-1 flex justify-between border-t border-slate-200 bg-slate-50/95 px-1 py-3 backdrop-blur">
         <Button variant="outline" onClick={onBack}>Back</Button>
         <div className="flex flex-col items-end gap-2">
           <Button onClick={handleConfirmClick} disabled={manualConfirmLoading || !mappingHasMaterialCode}>

@@ -1,16 +1,26 @@
 import { apiFetch } from '@/lib/apiClient';
-import React, { useEffect, useState } from 'react';
-import { Archive, ArchiveRestore, CalendarRange, Database, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Archive, ArchiveRestore, CalendarRange, Database, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { CsvImportWizard, CsvUploadResult } from '@/components/CsvImportWizard';
 import { useExistingDataDetection } from '@/hooks/useExistingDataDetection';
 import { toast } from 'sonner';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   DATASET_UPLOAD_STYLES,
   DIVISION_UPLOAD_STYLES,
@@ -59,6 +69,9 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
   const [uploadStyle, setUploadStyle] = useState<DatasetUploadStyle>('combined');
   const [scopeOptionsLoading, setScopeOptionsLoading] = useState(false);
   const [openingDatasetId, setOpeningDatasetId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'attention' | 'ready'>('all');
+  const [deleteCandidate, setDeleteCandidate] = useState<(typeof datasets)[number] | null>(null);
 
   useEffect(() => {
     if (!showUpload) return;
@@ -133,117 +146,171 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
     setRenamingId(null);
   };
 
-  const activeDatasets = datasets.filter(dataset => dataset.status !== 'archived');
-  const archivedDatasets = datasets.filter(dataset => dataset.status === 'archived');
+  const activeDatasets = useMemo(() => datasets.filter(dataset => dataset.status !== 'archived'), [datasets]);
+  const archivedDatasets = useMemo(() => datasets.filter(dataset => dataset.status === 'archived'), [datasets]);
+  const visibleDatasets = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    return activeDatasets.filter(dataset => {
+      const matchesQuery = !query || [
+        dataset.name,
+        dataset.divisionName,
+        dataset.salesZoneName,
+        dataset.filename,
+      ].some(value => value?.toLocaleLowerCase().includes(query));
+      const matchesStatus = statusFilter === 'all'
+        || (statusFilter === 'attention' && dataset.resultsStale)
+        || (statusFilter === 'ready' && !dataset.resultsStale);
+      return matchesQuery && matchesStatus;
+    });
+  }, [activeDatasets, searchQuery, statusFilter]);
+
+  const staleCount = activeDatasets.filter(dataset => dataset.resultsStale).length;
+  const totalSkus = activeDatasets.reduce((sum, dataset) => sum + (dataset.summary?.skuCount || 0), 0);
+
+  const statusBadge = (dataset: (typeof datasets)[number]) => {
+    if (dataset.resultsStale) return <Badge variant="warning">Needs optimization</Badge>;
+    if (dataset.finalizedAt) return <Badge variant="success">Finalized</Badge>;
+    return <Badge variant="secondary" className="capitalize">{dataset.workspaceStatus || 'Imported'}</Badge>;
+  };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-5">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h2 className="text-2xl font-semibold text-slate-900">Datasets</h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Continue an existing forecast cycle or import a new CSV. Importing does not start optimization.
+          <p className="enterprise-kicker">Data operations</p>
+          <h1 className="enterprise-page-title mt-1">Datasets</h1>
+          <p className="enterprise-page-description">
+            Open an existing division and sales-zone workspace or add a new immutable dataset version.
           </p>
         </div>
-        <Button onClick={() => setShowUpload(true)}>
+        <Button onClick={() => setShowUpload(true)} className="shrink-0">
           <Plus className="mr-2 h-4 w-4" />
           Upload CSV
         </Button>
       </div>
 
+      {!isLoading && !error && activeDatasets.length > 0 && (
+        <div className="enterprise-surface grid divide-y divide-slate-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <div className="px-5 py-4">
+            <p className="text-xs font-medium text-slate-500">Active sources</p>
+            <p className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">{activeDatasets.length}</p>
+          </div>
+          <div className="px-5 py-4">
+            <p className="text-xs font-medium text-slate-500">Products in scope</p>
+            <p className="mt-1 text-2xl font-semibold tracking-tight text-slate-950">{totalSkus.toLocaleString()}</p>
+          </div>
+          <div className="px-5 py-4">
+            <p className="text-xs font-medium text-slate-500">Need attention</p>
+            <div className="mt-1 flex items-center gap-2">
+              <p className={`text-2xl font-semibold tracking-tight ${staleCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>{staleCount}</p>
+              <span className="text-xs text-slate-500">{staleCount > 0 ? 'optimization required' : 'all sources current'}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isLoading ? (
-        <Card><CardContent className="py-12 text-center text-slate-500">Loading datasets…</CardContent></Card>
+        <div className="enterprise-surface space-y-3 p-5" aria-label="Loading datasets">
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-20 w-full" />
+          <Skeleton className="h-20 w-full" />
+          <Skeleton className="h-20 w-full" />
+        </div>
       ) : error ? (
-        <Card><CardContent className="py-12 text-center text-red-600">{error}</CardContent></Card>
+        <div className="enterprise-surface flex min-h-64 flex-col items-center justify-center p-8 text-center">
+          <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-red-50 text-red-600"><AlertCircle className="h-5 w-5" /></span>
+          <h2 className="mt-4 text-base font-semibold text-slate-950">Datasets could not be loaded</h2>
+          <p className="mt-1 text-sm text-slate-600">{error}</p>
+          <Button variant="outline" className="mt-5" onClick={() => void refreshDatasets()}>Try again</Button>
+        </div>
       ) : activeDatasets.length === 0 ? (
-        <Card className="border-dashed">
-          <CardContent className="flex flex-col items-center py-14 text-center">
-            <Database className="mb-4 h-10 w-10 text-slate-300" />
-            <h3 className="font-medium text-slate-900">No active datasets</h3>
-            <p className="mt-1 text-sm text-slate-500">Upload a CSV to create a forecasting workspace.</p>
-          </CardContent>
-        </Card>
+        <div className="enterprise-surface flex min-h-80 flex-col items-center justify-center border-dashed px-6 py-14 text-center">
+          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-blue-600"><Database className="h-5 w-5" /></span>
+          <h2 className="mt-4 text-base font-semibold text-slate-950">Add your first dataset</h2>
+          <p className="mt-1.5 max-w-md text-sm leading-6 text-slate-600">Upload a CSV to create reusable division and sales-zone sources. Optimization starts only when you request it.</p>
+        </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {activeDatasets.map(dataset => (
-            <Card key={dataset.id} className={Number(dataset.id) === activeDatasetId ? 'border-blue-400 shadow-md' : 'shadow-sm'}>
-              <CardHeader className="pb-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    {renamingId === dataset.id ? (
-                      <Input
-                        value={nameDraft}
-                        onChange={event => setNameDraft(event.target.value)}
-                        onBlur={saveRename}
-                        onKeyDown={event => event.key === 'Enter' && saveRename()}
-                        autoFocus
-                      />
-                    ) : (
-                      <CardTitle className="truncate text-lg">{dataset.name}</CardTitle>
-                    )}
-                    <CardDescription className="mt-1">
-                      Imported {new Date(dataset.timestamp).toLocaleString()}
-                    </CardDescription>
+        <div className="enterprise-surface overflow-hidden">
+          <div className="flex flex-col gap-3 border-b border-slate-200 bg-slate-50/70 p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative w-full sm:max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Input value={searchQuery} onChange={event => setSearchQuery(event.target.value)} placeholder="Search datasets, divisions, or zones" className="bg-white pl-9" aria-label="Search datasets" />
+            </div>
+            <Select value={statusFilter} onValueChange={value => setStatusFilter(value as typeof statusFilter)}>
+              <SelectTrigger className="w-full bg-white sm:w-44" aria-label="Filter dataset status"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All active</SelectItem>
+                <SelectItem value="attention">Needs attention</SelectItem>
+                <SelectItem value="ready">Current</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="hidden grid-cols-[minmax(280px,1fr)_140px_205px_130px_175px] gap-4 border-b border-slate-200 bg-white px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400 lg:grid">
+            <span>Dataset source</span><span>Coverage</span><span>History</span><span>Status</span><span className="sr-only">Actions</span>
+          </div>
+
+          {visibleDatasets.length === 0 ? (
+            <div className="px-6 py-14 text-center">
+              <Search className="mx-auto h-6 w-6 text-slate-300" />
+              <p className="mt-3 text-sm font-medium text-slate-800">No datasets match these filters</p>
+              <button type="button" className="mt-1 text-sm font-medium text-blue-600 hover:text-blue-700" onClick={() => { setSearchQuery(''); setStatusFilter('all'); }}>Clear filters</button>
+            </div>
+          ) : visibleDatasets.map(dataset => {
+            const isActive = Number(dataset.id) === activeDatasetId;
+            return (
+              <div
+                key={dataset.id}
+                className={`grid gap-4 border-b border-slate-100 px-5 py-4 last:border-b-0 lg:grid-cols-[minmax(280px,1fr)_140px_205px_130px_175px] lg:items-center ${isActive ? 'bg-blue-50/50' : 'bg-white hover:bg-slate-50/60'}`}
+              >
+                <div className="min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${isActive ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-500'}`}><Database className="h-4 w-4" /></span>
+                    <div className="min-w-0 flex-1">
+                      {renamingId === dataset.id ? (
+                        <Input value={nameDraft} onChange={event => setNameDraft(event.target.value)} onBlur={saveRename} onKeyDown={event => event.key === 'Enter' && saveRename()} autoFocus className="h-8" />
+                      ) : (
+                        <p className="truncate text-sm font-semibold text-slate-950">{dataset.name}</p>
+                      )}
+                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                        {[dataset.divisionName, dataset.salesZoneName].filter(Boolean).join(' · ') || 'Unscoped dataset'}
+                        {dataset.versionNumber ? ` · v${dataset.versionNumber}` : ''}
+                      </p>
+                    </div>
                   </div>
+                </div>
+                <div className="flex items-center gap-5 text-sm lg:block">
+                  <p className="font-medium text-slate-900">{dataset.summary.skuCount.toLocaleString()} SKUs</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{dataset.summary.totalPeriods} periods{dataset.summary.frequency ? ` · ${dataset.summary.frequency}` : ''}</p>
+                </div>
+                <div className="flex items-start gap-2 text-xs leading-5 text-slate-600">
+                  <CalendarRange className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                  <span>{dataset.summary.dateRange[0] || 'Unknown'} – {dataset.summary.dateRange[1] || 'Unknown'}<span className="block text-slate-400">Imported {new Date(dataset.timestamp).toLocaleDateString()}</span></span>
+                </div>
+                <div>{statusBadge(dataset)}</div>
+                <div className="flex items-center justify-end gap-1">
+                  <Button onClick={() => openDataset(dataset)} disabled={openingDatasetId !== null} size="sm" variant={isActive ? 'default' : 'outline'}>
+                    {openingDatasetId === dataset.id ? 'Opening…' : isActive ? 'Continue workspace' : 'Open workspace'}
+                  </Button>
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="ghost" size="icon"><MoreHorizontal className="h-4 w-4" /></Button>
-                    </DropdownMenuTrigger>
+                    <DropdownMenuTrigger asChild><Button variant="ghost" size="icon" className="h-9 w-9" aria-label={`More actions for ${dataset.name}`}><MoreHorizontal className="h-4 w-4" /></Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => { setRenamingId(dataset.id); setNameDraft(dataset.name); }}>
-                        <Pencil className="mr-2 h-4 w-4" /> Rename
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => updateDataset(dataset.id, { status: 'archived' })}>
-                        <Archive className="mr-2 h-4 w-4" /> Archive
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        className="text-red-600"
-                        onClick={async () => {
-                          if (!window.confirm(`Delete “${dataset.name}”?`)) return;
-                          await apiFetch(`/api/datasets/${dataset.id}`, { method: 'DELETE', headers: authHeaders() });
-                          await refreshDatasets();
-                        }}
-                      >
-                        <Trash2 className="mr-2 h-4 w-4" /> Delete
-                      </DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => { setRenamingId(dataset.id); setNameDraft(dataset.name); }}><Pencil className="mr-2 h-4 w-4" /> Rename</DropdownMenuItem>
+                      <DropdownMenuItem onClick={() => updateDataset(dataset.id, { status: 'archived' })}><Archive className="mr-2 h-4 w-4" /> Archive</DropdownMenuItem>
+                      <DropdownMenuItem className="text-red-600" onClick={() => setDeleteCandidate(dataset)}><Trash2 className="mr-2 h-4 w-4" /> Delete</DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-2 gap-3 text-sm text-slate-600">
-                  <div><span className="font-medium text-slate-900">{dataset.summary.skuCount}</span> SKUs</div>
-                  <div><span className="font-medium text-slate-900">{dataset.summary.totalPeriods}</span> periods</div>
-                  <div className="col-span-2 flex items-center gap-2">
-                    <CalendarRange className="h-4 w-4" />
-                    {dataset.summary.dateRange[0] || 'Unknown'} – {dataset.summary.dateRange[1] || 'Unknown'}
-                  </div>
-                </div>
-                <div className="mt-5 flex items-center justify-between gap-3">
-                  <Badge variant={dataset.resultsStale ? 'destructive' : 'secondary'}>
-                    {dataset.resultsStale ? 'Needs optimization' : dataset.workspaceStatus || 'Imported'}
-                  </Badge>
-                  <Button
-                    onClick={() => openDataset(dataset)}
-                    disabled={openingDatasetId !== null}
-                  >
-                    {openingDatasetId === dataset.id
-                      ? 'Opening…'
-                      : Number(dataset.id) === activeDatasetId
-                        ? 'Continue workspace'
-                        : 'Open workspace'}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+              </div>
+            );
+          })}
         </div>
       )}
 
       {archivedDatasets.length > 0 && (
-        <Card>
-          <CardHeader><CardTitle className="text-base">Archived datasets</CardTitle></CardHeader>
-          <CardContent className="space-y-2">
+        <details className="enterprise-surface group">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-sm font-medium text-slate-700">Archived datasets <Badge variant="secondary">{archivedDatasets.length}</Badge></summary>
+          <div className="space-y-2 border-t border-slate-100 p-4">
             {archivedDatasets.map(dataset => (
               <div key={dataset.id} className="flex items-center justify-between rounded-md border p-3">
                 <span className="text-sm font-medium">{dataset.name}</span>
@@ -252,18 +319,21 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
                 </Button>
               </div>
             ))}
-          </CardContent>
-        </Card>
+          </div>
+        </details>
       )}
 
       <Dialog open={showUpload} onOpenChange={setShowUpload}>
-        <DialogContent className="flex h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-none grid-rows-none flex-col gap-3 overflow-hidden p-5">
-          <DialogHeader className="shrink-0"><DialogTitle>Upload a new dataset</DialogTitle></DialogHeader>
-          <div className="grid shrink-0 gap-3 rounded-lg border bg-slate-50 p-3 sm:grid-cols-2">
+        <DialogContent fullscreen className="grid-rows-none overflow-hidden bg-slate-50">
+          <DialogHeader className="shrink-0 border-b border-slate-200 bg-white px-6 py-4 pr-14">
+            <DialogTitle>Upload a new dataset</DialogTitle>
+            <DialogDescription>Add an immutable version to the correct division and sales-zone source.</DialogDescription>
+          </DialogHeader>
+          <div className="grid shrink-0 gap-4 border-b border-slate-200 bg-white px-6 py-4 sm:grid-cols-2">
             <div className="space-y-2">
               <label className="text-sm font-medium">{DIVISION_UPLOAD_STYLES[divisionUploadStyle].label}</label>
               {divisionUploadStyle === 'combined' ? (
-                <div className="rounded-md border bg-white px-3 py-2 text-sm text-slate-700">
+                <div className="rounded-lg border bg-slate-50 px-3 py-2 text-sm text-slate-700">
                   {DIVISION_UPLOAD_STYLES.combined.scopeLabel}
                 </div>
               ) : (
@@ -286,7 +356,7 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
             <div className="space-y-2">
               <label className="text-sm font-medium">{DATASET_UPLOAD_STYLES[uploadStyle].label}</label>
               {uploadStyle === 'combined' ? (
-                <div className="rounded-md border bg-white px-3 py-2 text-sm text-slate-700">
+                <div className="rounded-lg border bg-slate-50 px-3 py-2 text-sm text-slate-700">
                   {DATASET_UPLOAD_STYLES.combined.scopeLabel}
                 </div>
               ) : (
@@ -310,6 +380,7 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
           </div>
           {(divisionUploadStyle === 'combined' || selectedDivisionId)
             && (uploadStyle === 'combined' || selectedSalesZoneId) ? (
+            <div className="min-h-0 flex-1 overflow-hidden p-4 sm:p-6">
             <CsvImportWizard
               compact
               onDataReady={() => {}}
@@ -328,6 +399,7 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
                 ? null
                 : availableZones.find(zone => zone.id === Number(selectedSalesZoneId))?.name || null}
             />
+            </div>
           ) : (
             <div className="rounded-lg border border-dashed p-8 text-center text-sm text-slate-500">
               {divisionUploadStyle === 'separate' && !selectedDivisionId
@@ -337,6 +409,31 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
           )}
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={Boolean(deleteCandidate)} onOpenChange={open => !open && setDeleteCandidate(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete dataset version?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete “{deleteCandidate?.name}” only if it was imported by mistake. Archived versions can be restored; deletion cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 text-white hover:bg-red-700"
+              onClick={async () => {
+                if (!deleteCandidate) return;
+                await apiFetch(`/api/datasets/${deleteCandidate.id}`, { method: 'DELETE', headers: authHeaders() });
+                setDeleteCandidate(null);
+                await refreshDatasets();
+              }}
+            >
+              Delete dataset
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

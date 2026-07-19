@@ -5,8 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { ArrowLeft, UserPlus, Building2, Mail, Lock, User } from 'lucide-react';
+import { AuthenticationShell } from '@/components/AuthenticationShell';
+import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 
 const RegisterPage = () => {
@@ -128,181 +128,59 @@ const RegisterPage = () => {
     }
   };
 
-  const handleBack = () => {
-    navigate('/onboarding');
-  };
-
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-blue-100 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        {/* Back Button */}
-        <div className="mb-8">
-          <Button variant="ghost" onClick={handleBack} className="text-slate-600 hover:text-slate-800">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Onboarding
-          </Button>
-        </div>
-
-        <Card className="border-0 shadow-lg">
-          <CardHeader className="text-center">
-            <div className="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
-              <UserPlus className="h-8 w-8 text-blue-600" />
-            </div>
-            <CardTitle className="text-2xl text-slate-800">Create Your Account</CardTitle>
-            <p className="text-slate-600">
-              Start your free trial and transform your forecasting today.
+    <AuthenticationShell footer={<>Already registered? <button className="font-medium text-blue-600 hover:text-blue-700" onClick={() => navigate('/login')}>Log in</button></>}>
+      <Card className="w-full max-w-[540px] shadow-card">
+          <CardHeader className="pb-4">
+            <p className="enterprise-kicker">New workspace</p>
+            <CardTitle className="text-2xl">Create your account</CardTitle>
+            <p className="text-sm leading-6 text-slate-600">
+              Create the company owner account. Organization structure and planning rules come next.
             </p>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
                   <Label htmlFor="firstName">First Name *</Label>
-                  <div className="relative">
-                    <User className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                    <Input
-                      id="firstName"
-                      name="firstName"
-                      type="text"
-                      required
-                      value={formData.firstName}
-                      onChange={handleInputChange}
-                      className="pl-10"
-                      placeholder="John"
-                    />
-                  </div>
+                  <Input id="firstName" name="firstName" required value={formData.firstName} onChange={handleInputChange} placeholder="John" autoComplete="given-name" />
                 </div>
-                <div>
+                <div className="space-y-1.5">
                   <Label htmlFor="lastName">Last Name *</Label>
-                  <div className="relative">
-                    <User className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                    <Input
-                      id="lastName"
-                      name="lastName"
-                      type="text"
-                      required
-                      value={formData.lastName}
-                      onChange={handleInputChange}
-                      className="pl-10"
-                      placeholder="Doe"
-                    />
-                  </div>
+                  <Input id="lastName" name="lastName" required value={formData.lastName} onChange={handleInputChange} placeholder="Doe" autoComplete="family-name" />
                 </div>
               </div>
-
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="username">Username *</Label>
-                <div className="relative">
-                  <User className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                  <Input
-                    id="username"
-                    name="username"
-                    type="text"
-                    required
-                    value={formData.username}
-                    onChange={handleInputChange}
-                    className="pl-10"
-                    placeholder="johndoe"
-                  />
-                </div>
+                <Input id="username" name="username" required value={formData.username} onChange={handleInputChange} placeholder="johndoe" autoComplete="username" />
               </div>
-
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="email">Email Address *</Label>
-                <div className="relative">
-                  <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                  <Input
-                    id="email"
-                    name="email"
-                    type="email"
-                    required
-                    value={formData.email}
-                    onChange={handleInputChange}
-                    className="pl-10"
-                    placeholder="john@company.com"
-                  />
-                </div>
+                <Input id="email" name="email" type="email" required value={formData.email} onChange={handleInputChange} placeholder="john@company.com" autoComplete="email" />
               </div>
-
-              <div>
+              <div className="space-y-1.5">
                 <Label htmlFor="companyName">Company Name *</Label>
-                <div className="relative">
-                  <Building2 className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                  <Input
-                    id="companyName"
-                    name="companyName"
-                    type="text"
-                    required
-                    value={formData.companyName}
-                    onChange={handleInputChange}
-                    className="pl-10"
-                    placeholder="Your Company Inc."
-                  />
+                <Input id="companyName" name="companyName" required value={formData.companyName} onChange={handleInputChange} placeholder="Your Company Inc." autoComplete="organization" />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="password">Password *</Label>
+                  <Input id="password" name="password" type="password" required minLength={8} value={formData.password} onChange={handleInputChange} placeholder="8+ characters" autoComplete="new-password" />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="confirmPassword">Confirm Password *</Label>
+                  <Input id="confirmPassword" name="confirmPassword" type="password" required minLength={8} value={formData.confirmPassword} onChange={handleInputChange} placeholder="Repeat password" autoComplete="new-password" />
                 </div>
               </div>
-
-              <div>
-                <Label htmlFor="password">Password *</Label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                  <Input
-                    id="password"
-                    name="password"
-                    type="password"
-                    required
-                    value={formData.password}
-                    onChange={handleInputChange}
-                    className="pl-10"
-                    placeholder="••••••••"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <Label htmlFor="confirmPassword">Confirm Password *</Label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                  <Input
-                    id="confirmPassword"
-                    name="confirmPassword"
-                    type="password"
-                    required
-                    value={formData.confirmPassword}
-                    onChange={handleInputChange}
-                    className="pl-10"
-                    placeholder="••••••••"
-                  />
-                </div>
-              </div>
-
-              <Alert>
-                <AlertDescription className="text-sm">
-                  By creating an account, you agree to our Terms of Service and Privacy Policy. 
-                  Your free trial includes full access to all features for 30 days.
-                </AlertDescription>
-              </Alert>
-
-              <Button type="submit" className="w-full" size="lg" disabled={loading}>
-                {loading ? 'Creating Account...' : 'Create Account'}
+              <p className="text-xs leading-5 text-slate-500">By continuing, you confirm you are authorized to create this company workspace.</p>
+              <Button type="submit" className="w-full" disabled={loading}>
+                {loading ? <><Loader2 className="h-4 w-4 animate-spin" /> Creating account…</> : 'Create account'}
               </Button>
             </form>
-
-            <div className="mt-6 text-center">
-              <p className="text-sm text-slate-600">
-                Already have an account?{' '}
-                <button 
-                  onClick={() => navigate('/login')}
-                  className="text-blue-600 hover:text-blue-800 underline font-medium"
-                >
-                  Sign in here
-                </button>
-              </p>
-            </div>
           </CardContent>
-        </Card>
-      </div>
-    </div>
+      </Card>
+    </AuthenticationShell>
   );
 };
 
-export default RegisterPage; 
+export default RegisterPage;

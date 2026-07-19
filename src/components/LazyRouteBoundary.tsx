@@ -1,16 +1,9 @@
 import React, { Suspense } from 'react';
 import { Button } from '@/components/ui/button';
+import { LoadingScreen } from '@/components/LoadingScreen';
 
 const RouteLoading = () => (
-  <main
-    className="flex min-h-screen items-center justify-center bg-slate-50"
-    data-testid="route-loading"
-  >
-    <div className="text-center">
-      <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-slate-200 border-b-primary" />
-      <p className="text-sm text-slate-600">Loading screen…</p>
-    </div>
-  </main>
+  <div data-testid="route-loading"><LoadingScreen message="Loading screen…" /></div>
 );
 
 interface State {

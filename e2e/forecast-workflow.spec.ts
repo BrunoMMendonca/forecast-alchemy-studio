@@ -33,6 +33,13 @@ test('upload through independent zone finalization', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Datasets', exact: true })).toBeVisible({
     timeout: 30_000,
   });
+  await expect(page.getByRole('navigation', { name: 'Forecast workflow' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Datasets/ })).toHaveAttribute('aria-current', 'step');
+  const viewport = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+  expect(viewport.scrollWidth).toBeLessThanOrEqual(viewport.clientWidth);
   await page.getByRole('button', { name: 'Upload CSV' }).click();
   await expect(page.getByRole('heading', { name: 'Upload a new dataset' })).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles(csvPath);
@@ -160,8 +167,10 @@ test('upload through independent zone finalization', async ({ page }) => {
     await expect(queue.getByText('Completed (0)', { exact: true })).toBeVisible();
     await expect(queue.getByText('Not run (0)', { exact: true })).toBeVisible();
   }
-  page.once('dialog', dialog => dialog.accept());
   await queue.getByRole('button', { name: 'Reset All' }).click();
+  const resetDialog = page.getByRole('alertdialog');
+  await expect(resetDialog.getByRole('heading', { name: 'Reset the optimization queue?' })).toBeVisible();
+  await resetDialog.getByRole('button', { name: 'Reset queue' }).click();
   await expect(queue).toBeHidden();
 
   await page.getByRole('button', { name: 'Open optimization queue' }).click();
@@ -192,8 +201,8 @@ test('discovers setup structure from one CSV while preserving manual configurati
 
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByRole('heading', { name: 'Sales zones', level: 3 })).toBeVisible();
-  await expect(page.locator('.font-medium').filter({ hasText: /^Spain$/ })).toBeVisible();
-  await expect(page.locator('.font-medium').filter({ hasText: /^Portugal$/ })).toBeVisible();
+  await expect(page.getByText('Spain', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('Portugal', { exact: true }).last()).toBeVisible();
 
   await page.getByRole('button', { name: 'Next' }).click();
   await expect(page.getByRole('heading', {

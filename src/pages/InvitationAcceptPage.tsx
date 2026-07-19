@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { apiJson } from '@/lib/apiClient';
+import { AuthenticationShell } from '@/components/AuthenticationShell';
 
 const InvitationAcceptPage: React.FC = () => {
   const { token } = useParams();
@@ -36,10 +37,10 @@ const InvitationAcceptPage: React.FC = () => {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-100 p-4">
-      <Card className="w-full max-w-md">
+    <AuthenticationShell>
+      <Card className="w-full max-w-md shadow-card">
         <CardHeader>
-          <img src="/forecast_alchemy_logo.svg" alt="Forecast Alchemy" className="mb-3 h-12 w-auto self-start" />
+          <p className="enterprise-kicker">Company invitation</p>
           <CardTitle>{complete ? 'Account ready' : 'Accept your invitation'}</CardTitle>
           <CardDescription>
             {complete ? 'Your Forecast Alchemy account has been created.' : 'Choose a password to activate your company account.'}
@@ -58,11 +59,11 @@ const InvitationAcceptPage: React.FC = () => {
             <form className="space-y-4" onSubmit={submit}>
               <div className="space-y-2">
                 <Label htmlFor="invitation-password">Password</Label>
-                <Input id="invitation-password" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" />
+                <Input id="invitation-password" type="password" required minLength={8} value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="invitation-confirmation">Confirm password</Label>
-                <Input id="invitation-confirmation" type="password" value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="new-password" />
+                <Input id="invitation-confirmation" type="password" required minLength={8} value={confirmation} onChange={event => setConfirmation(event.target.value)} autoComplete="new-password" />
               </div>
               {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
               <Button type="submit" className="w-full" disabled={isSubmitting || !token}>
@@ -73,7 +74,7 @@ const InvitationAcceptPage: React.FC = () => {
           )}
         </CardContent>
       </Card>
-    </main>
+    </AuthenticationShell>
   );
 };
 

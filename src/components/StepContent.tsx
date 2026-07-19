@@ -1,11 +1,10 @@
 import { apiFetch } from '@/lib/apiClient';
 import React, { useState, useEffect, useRef } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DataVisualization } from '@/components/DataVisualization';
 import { OutlierDetection } from '@/components/OutlierDetection';
 import { ForecastFinalization } from '@/components/ForecastFinalization';
-import { AlertTriangle, BarChart3, CalendarDays, Eye, Play, Settings2, Wand2 } from 'lucide-react';
+import { AlertTriangle, ArrowRight, BarChart3, CalendarDays, CheckCircle2, Play, Settings2, Wand2 } from 'lucide-react';
 import { Icon } from 'lucide-react';
 import { broom } from '@lucide/lab';
 import type { NormalizedSalesData, ForecastResult, ModelConfig } from '@/types/forecast';
@@ -14,6 +13,8 @@ import { Input } from '@/components/ui/input';
 import { ReviewTuneStep } from '@/components/forecast-wizard/ReviewTuneStep';
 import { DatasetLibrary } from '@/components/DatasetLibrary';
 import type { ForecastCycle } from '@/types/forecastCycle';
+import { WorkflowStage, WorkspaceState } from '@/components/forecast-workspace/WorkflowStage';
+import { Badge } from '@/components/ui/badge';
 
 interface StepContentProps {
   currentStep: number;
@@ -169,15 +170,11 @@ export const StepContent: React.FC<StepContentProps> = ({
   const renderStepContent = () => {
     if (currentStep > 0 && processedDataInfo && !activeCycle) {
       return (
-        <Card className="border-blue-200">
-          <CardContent className="py-12 text-center">
-            <CalendarDays className="mx-auto mb-4 h-10 w-10 text-blue-300" />
-            <h3 className="font-medium text-slate-900">Choose or create a forecast cycle</h3>
-            <p className="mt-1 text-sm text-slate-500">
-              The dataset is reusable. Each cleaning, optimization, review, and finalization run belongs to a weekly or monthly cycle.
-            </p>
-          </CardContent>
-        </Card>
+        <WorkspaceState
+          icon={CalendarDays}
+          title="Choose or create a forecast cycle"
+          description="The dataset is reusable. Select a cycle above so cleaning, optimization, review, and finalization are captured in the right planning period."
+        />
       );
     }
 
@@ -199,25 +196,47 @@ export const StepContent: React.FC<StepContentProps> = ({
         );
       case 1:
         return (
-          <Card className="bg-white/80 backdrop-blur-sm shadow-xl border-0">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Icon iconNode={broom} className="h-5 w-5 text-blue-600" />
-                Clean & Prepare
-              </CardTitle>
-              <CardDescription>
-                Identify and remove outliers from your data to improve forecast accuracy
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+          <WorkflowStage
+            step="Step 2 of 7 · Data quality"
+            title="Clean & Prepare"
+            description="Review only the observations that need attention, then approve a frozen input snapshot for this sales zone."
+            icon={(props) => <Icon iconNode={broom} {...props} />}
+            meta={activeZone?.status === 'stale' ? <Badge variant="warning">Changes pending</Badge> : undefined}
+            footer={processedDataInfo && salesData.length > 0 ? (
+              <>
+                <p className="text-xs text-slate-500">Edits are saved automatically. Approval freezes this cycle-zone snapshot.</p>
+                <Button
+                  onClick={async () => {
+                    if (activeCycle?.id && processedDataInfo?.salesZoneId) {
+                      await apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/approve-cleaning`, {
+                        method: 'POST',
+                        headers: {
+                          'Content-Type': 'application/json',
+                          ...(localStorage.getItem('sessionToken')
+                            ? { Authorization: `Bearer ${localStorage.getItem('sessionToken')}` }
+                            : {}),
+                        },
+                        body: JSON.stringify({ cleaningSnapshot: { approvedAt: new Date().toISOString() } }),
+                      });
+                    }
+                    handleStepChange(2);
+                  }}
+                >
+                  Approve cleaned data <ArrowRight className="ml-1 h-4 w-4" />
+                </Button>
+              </>
+            ) : undefined}
+          >
               {isLoadingData ? (
-                <div className="text-center py-8">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
-                  <p className="text-gray-600">Loading your data...</p>
+                <div className="flex min-h-56 flex-col items-center justify-center text-center">
+                  <div className="mb-4 h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-b-blue-600"></div>
+                  <p className="text-sm font-medium text-slate-700">Loading source data…</p>
+                  <p className="mt-1 text-xs text-slate-500">Preparing data-quality checks for this workspace.</p>
                 </div>
               ) : salesData.length === 0 ? (
-                <div className="text-center py-8">
-                  <p className="text-gray-600">No data available for cleaning. Please upload data first.</p>
+                <div className="flex min-h-56 flex-col items-center justify-center text-center">
+                  <p className="text-sm font-medium text-slate-700">No data is available for cleaning</p>
+                  <p className="mt-1 text-xs text-slate-500">Return to Datasets and open a valid dataset version.</p>
                 </div>
               ) : (
               <OutlierDetection
@@ -229,45 +248,24 @@ export const StepContent: React.FC<StepContentProps> = ({
                 canonicalDatasetId={processedDataInfo?.datasetId}
               />
               )}
-              {processedDataInfo && salesData.length > 0 && (
-                <div className="mt-6 flex justify-end">
-                  <Button
-                    onClick={async () => {
-                      if (activeCycle?.id && processedDataInfo?.salesZoneId) {
-                        await apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/approve-cleaning`, {
-                          method: 'POST',
-                          headers: {
-                            'Content-Type': 'application/json',
-                            ...(localStorage.getItem('sessionToken')
-                              ? { Authorization: `Bearer ${localStorage.getItem('sessionToken')}` }
-                              : {}),
-                          },
-                          body: JSON.stringify({ cleaningSnapshot: { approvedAt: new Date().toISOString() } }),
-                        });
-                      }
-                      handleStepChange(2);
-                    }}
-                  >
-                    Approve cleaned data
-                  </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          </WorkflowStage>
         );
       case 2:
         return (
-          <Card className="bg-white/80 backdrop-blur-sm shadow-xl border-0">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <BarChart3 className="h-5 w-5 text-blue-600" />
-                Explore
-              </CardTitle>
-              <CardDescription>
-                Explore your cleaned sales data across different SKUs
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+          <WorkflowStage
+            step="Step 3 of 7 · Demand analysis"
+            title="Explore demand"
+            description="Move from portfolio patterns to product detail using the dimensions configured during organization setup."
+            icon={BarChart3}
+            footer={processedDataInfo ? (
+              <>
+                <p className="text-xs text-slate-500">Use aggregation controls to find patterns; no forecast values are changed here.</p>
+                <Button onClick={() => handleStepChange(3)}>
+                  Configure forecast <ArrowRight className="ml-1 h-4 w-4" />
+                </Button>
+              </>
+            ) : undefined}
+          >
               <DataVisualization 
                 data={cleanedData.length > 0 ? cleanedData : salesData} 
                 processedDataInfo={{
@@ -275,54 +273,18 @@ export const StepContent: React.FC<StepContentProps> = ({
                   ...loadedDataInfo,
                 }}
               />
-              {processedDataInfo && (
-                <div className="mt-6 flex justify-end">
-                  <Button onClick={() => handleStepChange(3)}>
-                    Configure forecast
-                  </Button>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          </WorkflowStage>
         );
       case 3:
         return (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Settings2 className="h-5 w-5 text-blue-600" />
-                Configure forecast
-              </CardTitle>
-              <CardDescription>Set the forecast design before optimization begins.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="flex gap-2">
-                <Button variant={configurationMode === 'recommended' ? 'default' : 'outline'} onClick={() => setConfigurationMode('recommended')}>
-                  Recommended
-                </Button>
-                <Button variant={configurationMode === 'advanced' ? 'default' : 'outline'} onClick={() => setConfigurationMode('advanced')}>
-                  Advanced
-                </Button>
-              </div>
-              <div className="grid gap-4 md:grid-cols-3">
-                <label className="space-y-2 text-sm font-medium">
-                  Validation periods
-                  <Input type="number" min={1} value={validationPeriods} onChange={event => setValidationPeriods(Number(event.target.value) || 1)} />
-                </label>
-                <label className="space-y-2 text-sm font-medium">
-                  Accuracy metric
-                  <select className="h-10 w-full rounded-md border bg-white px-3" value={accuracyMetric} onChange={event => setAccuracyMetric(event.target.value)}>
-                    <option value="mape">MAPE</option>
-                    <option value="mae">MAE</option>
-                    <option value="rmse">RMSE</option>
-                  </select>
-                </label>
-                <label className="space-y-2 text-sm font-medium">
-                  Seasonal period
-                  <Input type="number" min={1} disabled={configurationMode === 'recommended'} value={seasonalPeriod} onChange={event => setSeasonalPeriod(Number(event.target.value) || 1)} />
-                </label>
-              </div>
-              <div className="flex justify-end">
+          <WorkflowStage
+            step="Step 4 of 7 · Forecast design"
+            title="Configure forecast"
+            description="Use the recommended design for a fast, reliable run or reveal the controls needed for a specialist scenario."
+            icon={Settings2}
+            footer={(
+              <>
+                <p className="text-xs text-slate-500">Changes apply to this cycle and sales-zone workstream only.</p>
                 <Button
                   onClick={async () => {
                     if (activeCycle?.id && processedDataInfo?.salesZoneId) {
@@ -343,27 +305,58 @@ export const StepContent: React.FC<StepContentProps> = ({
                     handleStepChange(4);
                   }}
                 >
-                  Continue to optimization
+                  Continue to optimization <ArrowRight className="ml-1 h-4 w-4" />
+                </Button>
+              </>
+            )}
+          >
+            <div className="space-y-6">
+              <div className="inline-flex rounded-lg bg-slate-100 p-1">
+                <Button variant={configurationMode === 'recommended' ? 'default' : 'outline'} onClick={() => setConfigurationMode('recommended')}>
+                  Recommended
+                </Button>
+                <Button variant={configurationMode === 'advanced' ? 'default' : 'outline'} onClick={() => setConfigurationMode('advanced')}>
+                  Advanced
                 </Button>
               </div>
-            </CardContent>
-          </Card>
+              <div className="grid gap-4 md:grid-cols-3">
+                <label className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm font-medium text-slate-800">
+                  <span>Validation periods</span>
+                  <Input type="number" min={1} value={validationPeriods} onChange={event => setValidationPeriods(Number(event.target.value) || 1)} />
+                  <span className="block text-xs font-normal leading-5 text-slate-500">Recent periods held back to compare model accuracy.</span>
+                </label>
+                <label className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm font-medium text-slate-800">
+                  <span>Accuracy metric</span>
+                  <select className="h-10 w-full rounded-md border bg-white px-3" value={accuracyMetric} onChange={event => setAccuracyMetric(event.target.value)}>
+                    <option value="mape">MAPE</option>
+                    <option value="mae">MAE</option>
+                    <option value="rmse">RMSE</option>
+                  </select>
+                  <span className="block text-xs font-normal leading-5 text-slate-500">The primary measure used to rank candidate models.</span>
+                </label>
+                <label className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/50 p-4 text-sm font-medium text-slate-800">
+                  <span>Seasonal period</span>
+                  <Input type="number" min={1} disabled={configurationMode === 'recommended'} value={seasonalPeriod} onChange={event => setSeasonalPeriod(Number(event.target.value) || 1)} />
+                  <span className="block text-xs font-normal leading-5 text-slate-500">Automatically managed in recommended mode.</span>
+                </label>
+              </div>
+            </div>
+          </WorkflowStage>
         );
       case 4:
         return (
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Wand2 className="h-5 w-5 text-blue-600" />
-                Optimize models
-              </CardTitle>
-              <CardDescription>Optimization starts only when you issue the command below.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-6">
+          <WorkflowStage
+            step="Step 5 of 7 · Model evaluation"
+            title="Optimize models"
+            description="Run only the work that is new or stale. Ineligible model and SKU combinations remain visible as Not run with an explanation."
+            icon={Wand2}
+            meta={isOptimizing ? <Badge variant="info">Running</Badge> : undefined}
+          >
+            <div className="space-y-6">
               <div className="grid gap-4 sm:grid-cols-3">
-                <div className="rounded-lg border p-4"><div className="text-2xl font-semibold">{processedDataInfo?.summary.skuCount || 0}</div><div className="text-sm text-slate-500">SKUs</div></div>
-                <div className="rounded-lg border p-4"><div className="text-2xl font-semibold">{models.filter(model => model.enabled).length}</div><div className="text-sm text-slate-500">Candidate models</div></div>
-                <div className="rounded-lg border p-4"><div className="text-2xl font-semibold">{(processedDataInfo?.summary.skuCount || 0) * models.filter(model => model.enabled).length}</div><div className="text-sm text-slate-500">Estimated jobs</div></div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"><div className="text-2xl font-semibold tracking-tight text-slate-950">{processedDataInfo?.summary.skuCount || 0}</div><div className="mt-1 text-sm text-slate-500">SKUs in scope</div></div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"><div className="text-2xl font-semibold tracking-tight text-slate-950">{models.filter(model => model.enabled).length}</div><div className="mt-1 text-sm text-slate-500">Candidate models</div></div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4"><div className="text-2xl font-semibold tracking-tight text-slate-950">{(processedDataInfo?.summary.skuCount || 0) * models.filter(model => model.enabled).length}</div><div className="mt-1 text-sm text-slate-500">Maximum evaluations</div></div>
               </div>
               {activeZone?.status !== 'review' && activeZone?.status !== 'finalized' && (
                 <div className="flex gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -377,11 +370,11 @@ export const StepContent: React.FC<StepContentProps> = ({
                   {isOptimizing ? 'Optimization running' : 'Run optimization'}
                 </Button>
                 {!isOptimizing && (activeZone?.status === 'review' || activeZone?.status === 'finalized') && (
-                  <Button variant="outline" onClick={() => handleStepChange(5)}>Review available results</Button>
+                  <Button variant="outline" onClick={() => handleStepChange(5)}>Review available results <ArrowRight className="ml-1 h-4 w-4" /></Button>
                 )}
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          </WorkflowStage>
         );
       case 5:
         return (
@@ -406,17 +399,13 @@ export const StepContent: React.FC<StepContentProps> = ({
         );
       case 6:
         return (
-          <Card className="bg-white/80 backdrop-blur-sm shadow-xl border-0">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Eye className="h-5 w-5 text-blue-600" />
-                Finalize & Export Forecasts
-              </CardTitle>
-              <CardDescription>
-                Review, edit, and export your forecasts for Sales & Operations Planning
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
+          <WorkflowStage
+            step="Step 7 of 7 · Approval"
+            title="Finalize & export forecasts"
+            description="Apply final adjustments, record their reasons, and create the immutable approved version for this sales zone."
+            icon={CheckCircle2}
+            meta={activeZone?.status === 'finalized' ? <Badge variant="success">Finalized</Badge> : undefined}
+          >
               <ForecastFinalization 
                 historicalData={salesData}
                 cleanedData={cleanedData}
@@ -440,8 +429,7 @@ export const StepContent: React.FC<StepContentProps> = ({
                   if (!response.ok) throw new Error('Failed to finalize forecast');
                 }}
               />
-            </CardContent>
-          </Card>
+          </WorkflowStage>
         );
       default:
         return <div>Invalid step</div>;

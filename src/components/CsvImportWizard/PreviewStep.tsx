@@ -300,23 +300,25 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
   const hiddenColumnCount = header.length - visibleColumnIndexes.length;
 
   return (
-    <div className={compact ? 'space-y-3' : 'space-y-4'}>
-      <div className="font-medium text-slate-800 mb-1">Import CSV - Step 1: Upload & Preview</div>
-      <div className="text-slate-600 text-sm mb-2 text-center">
-        We expect your CSV to have <a href="#" className="text-blue-600 underline">dates as columns</a> (one row per product/SKU).<br />
-        If the preview below looks wrong, click the button below to switch the orientation.
+    <div className={compact ? 'mx-auto max-w-[1480px] space-y-5 pb-16' : 'space-y-5'}>
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-blue-600">Step 1 of 2 · File review</p>
+        <h2 className="mt-1 text-xl font-semibold tracking-tight text-slate-950">Review detected structure</h2>
+        <p className="mt-1 text-sm leading-6 text-slate-600">
+          Confirm the file formats and sample below. Dates should normally appear as columns, with one row per product.
+        </p>
       </div>
       {!compact && <TransposeDiagramSVG />}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <label htmlFor="separator" className="text-sm">Separator:</label>
+        <div className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm sm:grid-cols-2 xl:grid-cols-[140px_minmax(220px,1fr)_minmax(280px,1.4fr)_210px]">
+          <div className="space-y-1.5">
+            <label htmlFor="separator" className="block text-xs font-medium text-slate-600">Separator</label>
             <select
               id="separator"
               value={separator}
               onChange={onSeparatorChange}
               disabled={previewLoading}
-              className={`border rounded px-2 py-1 text-sm bg-white ${
+              className={`h-10 w-full rounded-lg border bg-white px-3 text-sm shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 ${
                 hasInsufficientColumns() ? 'border-red-400 bg-red-50' : ''
               }`}
             >
@@ -326,14 +328,14 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
               <option value="|">|</option>
             </select>
           </div>
-          <div className="flex items-center gap-2">
-                            <label htmlFor="dateFormat" className="text-sm">Date format:</label>
+          <div className="space-y-1.5">
+            <label htmlFor="dateFormat" className="block text-xs font-medium text-slate-600">Date format</label>
             <select
               id="dateFormat"
               value={dateFormat}
               onChange={onDateFormatChange}
               disabled={previewLoading}
-              className="border rounded px-2 py-1 text-sm bg-white"
+              className="h-10 w-full rounded-lg border bg-white px-3 text-sm shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             >
               <option value="yyyy-mm-dd">YYYY-MM-DD (2023-12-31)</option>
               <option value="dd/mm/yyyy">DD/MM/YYYY (31/12/2023)</option>
@@ -349,14 +351,14 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
               <option value="weekrange">WW-WW (W01-W05)</option>
             </select>
           </div>
-          <div className="flex items-center gap-2">
-                            <label htmlFor="numberFormat" className="text-sm">Numbers format:</label>
+          <div className="space-y-1.5">
+            <label htmlFor="numberFormat" className="block text-xs font-medium text-slate-600">Number format</label>
             <select
               id="numberFormat"
               value={numberFormat}
               onChange={onNumberFormatChange}
               disabled={previewLoading}
-              className="border rounded px-2 py-1 text-sm bg-white"
+              className="h-10 w-full rounded-lg border bg-white px-3 text-sm shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
             >
               {NUMBER_FORMAT_OPTIONS.map(opt => (
                 <option key={opt} value={opt}>{
@@ -371,27 +373,22 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
               ))}
             </select>
           </div>
-          <div className="flex items-center gap-2">
-            <label className="text-sm">Data appears transposed:</label>
-            <Switch
-              checked={transposed}
-              onCheckedChange={onTransposeChange}
-              disabled={previewLoading}
-            />
+          <div className="space-y-1.5">
+            <span className="block text-xs font-medium text-slate-600">Data orientation</span>
+            <label className="flex h-10 items-center justify-between rounded-lg border bg-slate-50 px-3 text-sm text-slate-700">
+              Dates appear as rows
+              <Switch checked={transposed} onCheckedChange={onTransposeChange} disabled={previewLoading} aria-label="Data appears transposed" />
+            </label>
           </div>
         </div>
         {data && data.length > 0 ? (
           <>
-            <div className="mb-2 text-sm text-slate-600 text-center">
-              📊 Showing sample of {data.length} rows from your dataset
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+              <span className="font-medium text-slate-700">Sample preview · {data.length} row{data.length === 1 ? '' : 's'}</span>
               {data.length >= PREVIEW_ROW_LIMIT}
+              {hiddenColumnCount > 0 && <span className="text-xs text-slate-500">{hiddenColumnCount} middle period columns hidden in preview · all will be imported</span>}
             </div>
-            {hiddenColumnCount > 0 && (
-              <div className="text-center text-xs text-slate-500">
-                Compact preview: {hiddenColumnCount} middle period columns are hidden. All columns will still be imported.
-              </div>
-            )}
-            <div className="overflow-hidden border rounded">
+            <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
               <table className="w-full table-fixed text-xs">
                 <thead>
                   <tr>
@@ -401,7 +398,7 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
                       return (
                         <th 
                           key={i} 
-                          className={`truncate px-2 py-1 border-b ${
+                          className={`truncate border-b px-3 py-2.5 text-left font-semibold ${
                             hasError ? 'bg-red-100 border-red-400' : 'bg-slate-100'
                           }`}
                         >
@@ -413,7 +410,7 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
                 </thead>
                 <tbody>
                   {data && data.slice(0, compact ? 6 : data.length).map((row, i) => (
-                    <tr key={i} className="bg-white border-b hover:bg-gray-50">
+                    <tr key={i} className="border-b bg-white last:border-b-0 hover:bg-slate-50">
                       {visibleColumnIndexes.map(j => {
                         const displayHeader = header[j];
                         // Use original header for data access, display header for display
@@ -423,7 +420,7 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
                         return (
                           <td 
                             key={j} 
-                            className={`truncate px-2 py-1.5 ${
+                            className={`truncate px-3 py-2.5 ${
                               hasError ? 'bg-red-50 border-l-4 border-red-400' : ''
                             }`}
                           >
@@ -521,7 +518,7 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
               </div>
             )}
             
-            <div className="flex justify-between mt-4">
+            <div className="sticky bottom-0 z-10 -mx-1 flex justify-between border-t border-slate-200 bg-slate-50/95 px-1 py-3 backdrop-blur">
               <Button variant="outline" onClick={onBackToChoice}>Back</Button>
               <TooltipProvider>
                 <Tooltip>
