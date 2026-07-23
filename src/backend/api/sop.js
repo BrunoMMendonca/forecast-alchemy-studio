@@ -1,12 +1,35 @@
 import express from 'express';
 import { appendTenantScopeFilter, authenticateToken } from '../auth.js';
 import { pgPool } from '../db.js';
+import {
+  approveCleaningRevision,
+  CleaningConflictError,
+  cleaningApiResponse,
+  CleaningValidationError,
+  inheritApprovedCleaningRevision,
+  loadCleaningState,
+  updateCleaningDecisions,
+} from '../cleaning/CycleZoneCleaningService.js';
 
 const router = express.Router();
 
 const parseCycleId = value => {
   const id = Number(value);
   return Number.isInteger(id) && id > 0 ? id : null;
+};
+
+const sendCleaningError = (res, error) => {
+  if (error instanceof CleaningConflictError) {
+    return res.status(409).json({ error: error.message, code: error.code });
+  }
+  if (error instanceof CleaningValidationError) {
+    return res.status(400).json({ error: error.message, code: error.code });
+  }
+  console.error('[sop-cycles:cleaning] Error:', error);
+  return res.status(500).json({
+    error: 'The cleaning operation could not be completed.',
+    details: error.message,
+  });
 };
 
 router.get('/', authenticateToken, async (req, res) => {
@@ -301,6 +324,14 @@ router.post('/', authenticateToken, async (req, res) => {
         ]
       );
       if (sourceCycleId) {
+        await inheritApprovedCleaningRevision(client, {
+          companyId: req.user.company_id,
+          sourceCycleId,
+          salesZoneId: zone.sales_zone_id,
+          targetCycleZoneId: cycleZoneResult.rows[0].id,
+          datasetVersionId: zone.dataset_version_id || null,
+          actorId: req.user.id,
+        });
         await client.query(
           `WITH inherited AS (
              SELECT selection.*
@@ -629,48 +660,83 @@ router.patch('/:cycleId/zones/:salesZoneId', authenticateToken, async (req, res)
   }
 });
 
-router.post('/:cycleId/zones/:salesZoneId/approve-cleaning', authenticateToken, async (req, res) => {
+router.get('/:cycleId/zones/:salesZoneId/cleaning', authenticateToken, async (req, res) => {
   try {
     const cycleId = parseCycleId(req.params.cycleId);
     const salesZoneId = parseCycleId(req.params.salesZoneId);
-    const result = await pgPool.query(
-      `UPDATE forecast_cycle_zones fcz
-       SET cleaning_snapshot =
-             COALESCE(dataset.metadata -> 'cleaningMetadata', '{}'::jsonb)
-             || $1::jsonb
-             || jsonb_build_object(
-                  'version', 1,
-                  'approvedAt', CURRENT_TIMESTAMP,
-                  'approvedBy', $5::integer,
-                  'datasetVersionId', fcz.dataset_version_id
-                ),
-           cleaning_revision = cleaning_revision + 1,
-           status = 'ready',
-           stale_skus = '[]'::jsonb,
-           updated_at = CURRENT_TIMESTAMP
-       FROM sop_cycles sc, datasets dataset
-       WHERE fcz.sop_cycle_id = sc.id
-         AND dataset.id = fcz.dataset_version_id
-         AND fcz.sop_cycle_id = $2
-         AND fcz.sales_zone_id = $3
-         AND fcz.dataset_version_id IS NOT NULL
-         AND sc.company_id = $4
-       RETURNING fcz.*`,
-      [
-        req.body.cleaningSnapshot || {},
-        cycleId,
-        salesZoneId,
-        req.user.company_id,
-        req.user.id
-      ]
+    if (!cycleId || !salesZoneId) {
+      return res.status(400).json({ error: 'Invalid cycle or sales zone.' });
+    }
+    const state = await loadCleaningState(
+      pgPool,
+      req,
+      cycleId,
+      salesZoneId,
+      { skuCode: typeof req.query.skuCode === 'string' ? req.query.skuCode : undefined }
     );
-    if (result.rows.length === 0) {
+    if (!state) return res.status(404).json({ error: 'Cycle sales zone not found.' });
+    return res.json({ success: true, cleaning: cleaningApiResponse(state) });
+  } catch (error) {
+    return sendCleaningError(res, error);
+  }
+});
+
+router.patch('/:cycleId/zones/:salesZoneId/cleaning/decisions', authenticateToken, async (req, res) => {
+  const client = await pgPool.connect();
+  try {
+    const cycleId = parseCycleId(req.params.cycleId);
+    const salesZoneId = parseCycleId(req.params.salesZoneId);
+    if (!cycleId || !salesZoneId) {
+      return res.status(400).json({ error: 'Invalid cycle or sales zone.' });
+    }
+    await client.query('BEGIN');
+    const result = await updateCleaningDecisions(
+      client,
+      req,
+      cycleId,
+      salesZoneId,
+      req.body || {}
+    );
+    if (!result) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Cycle sales zone not found.' });
+    }
+    await client.query('COMMIT');
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    return sendCleaningError(res, error);
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/:cycleId/zones/:salesZoneId/approve-cleaning', authenticateToken, async (req, res) => {
+  const client = await pgPool.connect();
+  try {
+    const cycleId = parseCycleId(req.params.cycleId);
+    const salesZoneId = parseCycleId(req.params.salesZoneId);
+    if (!cycleId || !salesZoneId) {
+      return res.status(400).json({ error: 'Invalid cycle or sales zone.' });
+    }
+    await client.query('BEGIN');
+    const result = await approveCleaningRevision(
+      client,
+      req,
+      cycleId,
+      salesZoneId
+    );
+    if (!result) {
+      await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Cycle zone or dataset version not found.' });
     }
-    res.json({ success: true, zone: result.rows[0] });
+    await client.query('COMMIT');
+    return res.json({ success: true, ...result });
   } catch (error) {
-    console.error('[sop-cycles:approve-cleaning] Error:', error);
-    res.status(500).json({ error: 'Failed to approve cleaning snapshot.' });
+    await client.query('ROLLBACK').catch(() => {});
+    return sendCleaningError(res, error);
+  } finally {
+    client.release();
   }
 });
 

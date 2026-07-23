@@ -435,6 +435,84 @@ CREATE TABLE IF NOT EXISTS forecast_cycle_zones (
     UNIQUE(sop_cycle_id, sales_zone_id)
 );
 
+-- Cleaning decisions belong to a cycle-zone workstream, never to immutable
+-- dataset-version metadata.
+CREATE TABLE IF NOT EXISTS cycle_zone_cleaning_revisions (
+    id BIGSERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    cycle_zone_id INTEGER NOT NULL REFERENCES forecast_cycle_zones(id) ON DELETE CASCADE,
+    revision_number INTEGER NOT NULL,
+    dataset_version_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL DEFAULT 'draft'
+        CHECK (status IN ('draft', 'approved', 'superseded')),
+    analysis_method TEXT NOT NULL DEFAULT 'pending',
+    analysis_version TEXT NOT NULL DEFAULT 'pending',
+    analysis_config JSONB NOT NULL DEFAULT '{}'::jsonb,
+    analysis_summary JSONB NOT NULL DEFAULT '{}'::jsonb,
+    series_hash TEXT,
+    inherited_from_revision_id BIGINT
+        REFERENCES cycle_zone_cleaning_revisions(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    approved_by INTEGER REFERENCES users(id),
+    approved_at TIMESTAMPTZ,
+    UNIQUE(cycle_zone_id, revision_number)
+);
+
+CREATE TABLE IF NOT EXISTS cycle_zone_cleaning_decisions (
+    id BIGSERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    revision_id BIGINT NOT NULL
+        REFERENCES cycle_zone_cleaning_revisions(id) ON DELETE CASCADE,
+    sku_code TEXT NOT NULL,
+    period_date DATE NOT NULL,
+    decision TEXT NOT NULL DEFAULT 'unresolved'
+        CHECK (decision IN (
+            'unresolved', 'accept_suggestion', 'keep_observed', 'custom', 'exclude'
+        )),
+    is_exception BOOLEAN NOT NULL DEFAULT FALSE,
+    review_required BOOLEAN NOT NULL DEFAULT FALSE,
+    original_value DOUBLE PRECISION NOT NULL,
+    expected_value DOUBLE PRECISION,
+    lower_bound DOUBLE PRECISION,
+    upper_bound DOUBLE PRECISION,
+    score DOUBLE PRECISION,
+    confidence DOUBLE PRECISION
+        CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
+    suggested_value DOUBLE PRECISION,
+    accepted_value DOUBLE PRECISION,
+    reason_code TEXT,
+    explanation TEXT,
+    note TEXT,
+    method TEXT NOT NULL DEFAULT 'pending',
+    method_version TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(revision_id, sku_code, period_date)
+);
+
+CREATE TABLE IF NOT EXISTS cycle_zone_cleaning_decision_events (
+    id BIGSERIAL PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    revision_id BIGINT NOT NULL
+        REFERENCES cycle_zone_cleaning_revisions(id) ON DELETE CASCADE,
+    decision_id BIGINT
+        REFERENCES cycle_zone_cleaning_decisions(id) ON DELETE SET NULL,
+    sku_code TEXT NOT NULL,
+    period_date DATE NOT NULL,
+    event_type TEXT NOT NULL
+        CHECK (event_type IN (
+            'migrated', 'inherited', 'analyzed', 'decision_changed'
+        )),
+    previous_value JSONB,
+    new_value JSONB NOT NULL,
+    changed_by INTEGER REFERENCES users(id),
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 -- Migrate the former one-cycle-per-dataset relationship before removing it.
 DO $$
 BEGIN
@@ -1173,6 +1251,16 @@ CREATE INDEX IF NOT EXISTS idx_model_selections_scope
 ON forecast_model_selections(company_id, sop_cycle_id, cycle_zone_id, sku_code);
 CREATE INDEX IF NOT EXISTS idx_model_selection_events_selection
 ON forecast_model_selection_events(selection_id, changed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cleaning_revisions_zone_latest
+ON cycle_zone_cleaning_revisions(cycle_zone_id, revision_number DESC);
+CREATE INDEX IF NOT EXISTS idx_cleaning_revisions_company_status
+ON cycle_zone_cleaning_revisions(company_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cleaning_decisions_revision_review
+ON cycle_zone_cleaning_decisions(revision_id, review_required, decision);
+CREATE INDEX IF NOT EXISTS idx_cleaning_decisions_sku
+ON cycle_zone_cleaning_decisions(company_id, sku_code, period_date);
+CREATE INDEX IF NOT EXISTS idx_cleaning_decision_events_revision
+ON cycle_zone_cleaning_decision_events(revision_id, changed_at DESC);
 
 -- Final forecasts are unique inside a planning cycle, not across dataset history.
 DROP INDEX IF EXISTS idx_final_forecast_unique_cluster;
