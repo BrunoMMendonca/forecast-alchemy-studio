@@ -1033,81 +1033,10 @@ router.get('/load-cleaning-metadata', authenticateToken, async (req, res) => {
 });
 
 router.post('/save-cleaned-data', authenticateToken, async (req, res) => {
-  const client = await pgPool.connect();
-  try {
-    const datasetId = Number(req.body.datasetId);
-    const { cleaningMetadata } = req.body;
-
-    if (!Number.isInteger(datasetId) || datasetId <= 0) {
-      return res.status(400).json({ error: 'A valid datasetId is required.' });
-    }
-
-    if (
-      !cleaningMetadata ||
-      cleaningMetadata.version !== 1 ||
-      !Array.isArray(cleaningMetadata.operations) ||
-      typeof cleaningMetadata.activeCorrections !== 'object'
-    ) {
-      return res.status(400).json({ error: 'Invalid cleaning metadata payload.' });
-    }
-
-    await client.query('BEGIN');
-    const result = await client.query(
-      `UPDATE datasets
-       SET metadata = jsonb_set(
-             COALESCE(metadata, '{}'::jsonb),
-             '{cleaningMetadata}',
-             $1::jsonb,
-             true
-           ),
-           updated_at = CURRENT_TIMESTAMP,
-           updated_by = $2
-       WHERE id = $3 AND company_id = $4 AND status = 'active'
-       RETURNING id`,
-      [JSON.stringify(cleaningMetadata), req.user.id, datasetId, req.user.company_id]
-    );
-
-    if (result.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ error: 'Dataset not found.' });
-    }
-    const changedSkus = Object.keys(cleaningMetadata.activeCorrections || {});
-    await client.query(
-      `UPDATE forecast_cycle_zones
-       SET status = CASE
-             WHEN status IN ('finalized', 'excluded') THEN status
-             ELSE 'stale'
-           END,
-           stale_skus = CASE
-             WHEN status IN ('finalized', 'excluded') THEN stale_skus
-             ELSE COALESCE((
-               SELECT jsonb_agg(DISTINCT value)
-               FROM jsonb_array_elements_text(
-                 COALESCE(stale_skus, '[]'::jsonb) || $1::jsonb
-               ) AS stale_value(value)
-             ), '[]'::jsonb)
-           END,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE company_id = $2 AND dataset_version_id = $3`,
-      [JSON.stringify(changedSkus), req.user.company_id, datasetId]
-    );
-    await client.query('COMMIT');
-
-    res.json({
-      success: true,
-      datasetId,
-      message: 'Cleaning metadata saved successfully.'
-    });
-  } catch (error) {
-    await client.query('ROLLBACK');
-    console.error('[save-cleaned-data] Error:', error);
-    res.status(500).json({
-      error: 'Failed to save cleaning metadata.',
-      details: error.message
-    });
-  } finally {
-    client.release();
-  }
+  res.status(410).json({
+    error: 'Dataset-level cleaning writes have been retired. Save decisions against a forecast cycle sales zone.',
+    code: 'CYCLE_ZONE_CLEANING_REQUIRED',
+  });
 });
 
 // TODO: Move dataset-related endpoints from routes.js to here

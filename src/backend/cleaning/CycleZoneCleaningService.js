@@ -16,6 +16,16 @@ const finiteOrNull = value => {
 
 const toIsoTimestamp = value => value instanceof Date ? value.toISOString() : value;
 
+const serializeDate = value => {
+  if (typeof value === 'string') return value.slice(0, 10);
+  if (!(value instanceof Date) || Number.isNaN(value.getTime())) return null;
+  return [
+    value.getFullYear(),
+    String(value.getMonth() + 1).padStart(2, '0'),
+    String(value.getDate()).padStart(2, '0'),
+  ].join('-');
+};
+
 const serializeRevision = revision => revision ? ({
   id: Number(revision.id),
   cycleZoneId: Number(revision.cycle_zone_id),
@@ -40,9 +50,7 @@ const serializeDecision = decision => ({
   id: Number(decision.id),
   revisionId: Number(decision.revision_id),
   skuCode: decision.sku_code,
-  date: typeof decision.period_date === 'string'
-    ? decision.period_date
-    : decision.period_date?.toISOString?.().slice(0, 10),
+  date: serializeDate(decision.period_date),
   decision: decision.decision,
   isException: Boolean(decision.is_exception),
   reviewRequired: Boolean(decision.review_required),
@@ -288,6 +296,8 @@ export async function loadCleaningState(client, req, cycleId, salesZoneId, {
       revision: null,
       decisions: [],
       counts: { total: 0, exceptions: 0, unresolved: 0, changed: 0, excluded: 0 },
+      skuCounts: [],
+      appliedDecisions: [],
     };
   }
   const params = [revision.id];
@@ -296,7 +306,7 @@ export async function loadCleaningState(client, req, cycleId, salesZoneId, {
     params.push(skuCode);
     skuFilter = ` AND sku_code = $${params.length}`;
   }
-  const [decisions, counts] = await Promise.all([
+  const [decisions, counts, skuCounts, appliedDecisions] = await Promise.all([
     client.query(
       `SELECT *
        FROM cycle_zone_cleaning_decisions
@@ -322,12 +332,60 @@ export async function loadCleaningState(client, req, cycleId, salesZoneId, {
        WHERE revision_id = $1`,
       [revision.id]
     ),
+    client.query(
+      `SELECT
+         sku_code,
+         COUNT(*)::integer AS total,
+         COUNT(*) FILTER (WHERE is_exception)::integer AS exceptions,
+         COUNT(*) FILTER (
+           WHERE is_exception
+             AND (decision = 'unresolved' OR review_required)
+         )::integer AS unresolved,
+         COUNT(*) FILTER (
+           WHERE decision IN ('accept_suggestion', 'custom')
+             AND accepted_value IS DISTINCT FROM original_value
+         )::integer AS changed,
+         COUNT(*) FILTER (WHERE decision = 'exclude')::integer AS excluded
+       FROM cycle_zone_cleaning_decisions
+       WHERE revision_id = $1
+       GROUP BY sku_code
+       ORDER BY
+         COUNT(*) FILTER (
+           WHERE is_exception
+             AND (decision = 'unresolved' OR review_required)
+         ) DESC,
+         sku_code`,
+      [revision.id]
+    ),
+    client.query(
+      `SELECT *
+       FROM cycle_zone_cleaning_decisions
+       WHERE revision_id = $1
+         AND (
+           decision = 'exclude'
+           OR (
+             decision IN ('accept_suggestion', 'custom')
+             AND accepted_value IS DISTINCT FROM original_value
+           )
+         )
+       ORDER BY sku_code, period_date`,
+      [revision.id]
+    ),
   ]);
   return {
     zone,
     revision: serializeRevision(revision),
     decisions: decisions.rows.map(serializeDecision),
     counts: counts.rows[0],
+    skuCounts: skuCounts.rows.map(row => ({
+      skuCode: row.sku_code,
+      total: Number(row.total),
+      exceptions: Number(row.exceptions),
+      unresolved: Number(row.unresolved),
+      changed: Number(row.changed),
+      excluded: Number(row.excluded),
+    })),
+    appliedDecisions: appliedDecisions.rows.map(serializeDecision),
   };
 }
 
@@ -554,9 +612,7 @@ export async function createCleaningAnalysisRevision(
       [latest.id]
     );
     previousDecisions = new Map(previous.rows.map(row => [
-      `${row.sku_code}\u0000${row.period_date instanceof Date
-        ? row.period_date.toISOString().slice(0, 10)
-        : row.period_date}`,
+      `${row.sku_code}\u0000${serializeDate(row.period_date)}`,
       row,
     ]));
   }
@@ -874,5 +930,7 @@ export const cleaningApiResponse = state => state ? ({
   counts: Object.fromEntries(
     Object.entries(state.counts || {}).map(([key, value]) => [key, Number(value)])
   ),
+  skuCounts: state.skuCounts || [],
+  appliedDecisions: state.appliedDecisions || [],
   decisions: state.decisions,
 }) : null;

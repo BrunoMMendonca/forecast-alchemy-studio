@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Area,
   CartesianGrid,
   Line,
   LineChart,
@@ -13,9 +14,12 @@ import {
 export interface CleaningChartPoint {
   date: string;
   originalSales: number;
-  cleanedSales: number;
+  acceptedSales: number;
+  expectedSales: number | null;
+  suggestedSales: number | null;
+  toleranceRange: [number, number] | null;
   outlier: number | null;
-  zScore?: number;
+  score?: number | null;
   note?: string;
 }
 
@@ -57,7 +61,7 @@ export const OutlierChart: React.FC<OutlierChartProps> = ({
     <div
       className="w-full"
       role="img"
-      aria-label={`Observed and cleaned demand history for SKU ${selectedSKU}`}
+      aria-label={`Observed, expected, and accepted demand history for SKU ${selectedSKU}`}
     >
       <ResponsiveContainer width="100%" height={height}>
         <LineChart
@@ -96,6 +100,26 @@ export const OutlierChart: React.FC<OutlierChartProps> = ({
               fontSize: '12px',
             }}
           />
+          <Area
+            type="linear"
+            dataKey="toleranceRange"
+            stroke="none"
+            fill="#dbeafe"
+            fillOpacity={0.55}
+            name="Expected tolerance"
+            connectNulls={false}
+            isAnimationActive={false}
+          />
+          <Line
+            type="linear"
+            dataKey="expectedSales"
+            stroke="#7c3aed"
+            strokeWidth={1.5}
+            strokeDasharray="5 4"
+            name="Expected"
+            dot={false}
+            connectNulls={false}
+          />
           <Line
             type="linear"
             dataKey="originalSales"
@@ -108,13 +132,22 @@ export const OutlierChart: React.FC<OutlierChartProps> = ({
           />
           <Line
             type="linear"
-            dataKey="cleanedSales"
+            dataKey="acceptedSales"
             stroke="#2563eb"
             strokeWidth={2.5}
-            name="Cleaned"
+            name="Accepted"
             dot={false}
             connectNulls={false}
             activeDot={{ r: 5, fill: '#2563eb', stroke: '#fff', strokeWidth: 2 }}
+          />
+          <Line
+            type="linear"
+            dataKey="suggestedSales"
+            stroke="transparent"
+            strokeWidth={0}
+            name="Suggested"
+            dot={{ r: 3.5, fill: '#f59e0b', stroke: '#fff', strokeWidth: 1.5 }}
+            connectNulls={false}
           />
           <Line
             type="linear"

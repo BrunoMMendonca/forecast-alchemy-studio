@@ -4,8 +4,8 @@
 
 ## 1. Active Development Plans
 
-### Cleaning Intelligence Stage 2 (Planned)
-**Goal**: Replace the current global Z-score-only cleaning signal with robust, explainable, time-series-aware detection and correction suggestions.
+### Cleaning Intelligence (Completed)
+**Goal**: Provide robust, explainable, time-series-aware detection and auditable cycle-zone correction decisions.
 
 **Depends on**: Cleaning Workbench Stage 1 (linked chart, horizontal period grid, exception inspector, autosave, and undo).
 
@@ -28,13 +28,21 @@
 - Cleaning decisions remain traceable after dataset reload and cycle-zone snapshot creation.
 - Unit, integration, and browser tests cover single decisions, batch decisions, undo, and stale-work propagation.
 
-**Status**: Planned after Cleaning Workbench Stage 1. Do not mark complete until all acceptance criteria are machine-verified.
+**Delivered**:
+- Revisioned cycle-zone analyses and decisions without dataset metadata mutation.
+- Adaptive seasonal residual, rolling median/MAD, and IQR analysis with dedicated intermittent-demand, zero, short-history, and level-shift handling.
+- Tolerance bands, expected and suggested values, confidence, reason codes, and explanations.
+- Explicit accept-suggestion, keep-observed, custom-correction, and modelling-exclusion decisions.
+- Management-by-exception ordering, next-unresolved navigation, confirmed batch acceptance, autosave, conflict reload, and decision undo.
+- Approval gating, immutable approved snapshots for optimization, and SKU-level staleness after later edits.
+
+**Status**: Completed and enforced by cleaning intelligence, persistence, workbench, integration, and browser release-gate suites.
 
 ### Cleaning Workbench Stage 1 (Completed)
 **Delivered**:
 - One linked chart and horizontal period grid sharing the same timeline viewport.
 - Stable full-history timeline that never changes scale or range when a period is selected.
-- Fixed decision inspector with observed/current values, Z-score, correction value, and note.
+- Fixed decision inspector with observed, expected, suggested, accepted, tolerance, confidence, reason, and note.
 - Debounced, serialized autosave with visible saving, saved, and error states.
 - One-step undo, restore-observed action, and previous/next exception navigation.
 - Linear chart segments, distinct observed/cleaned series, focused exception markers, and reusable full-screen mode.
@@ -45,7 +53,7 @@
 - Browser coverage in `e2e/forecast-workflow.spec.ts`
 - Enforced by `npm run test:ci-release`
 
-**Status**: Completed. Analytical suggestions and tolerance bands remain exclusively in Stage 2 above.
+**Status**: Completed and integrated with Cleaning Intelligence.
 
 ### Mobile Responsiveness Implementation (Planned)
 **Goal**: Make the application smartphone-friendly with responsive design.

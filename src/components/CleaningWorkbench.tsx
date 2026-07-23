@@ -1,11 +1,12 @@
 import React from 'react';
-import { AlertTriangle, Expand, MoveHorizontal, PencilLine } from 'lucide-react';
+import { AlertTriangle, CheckCheck, Expand, MoveHorizontal, PencilLine } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CleaningInspector, CleaningSaveState } from '@/components/CleaningInspector';
 import { CleaningChartPoint, OutlierChart } from '@/components/OutlierChart';
 import { OutlierDataPoint, OutlierDataTable } from '@/components/OutlierDataTable';
 import { cn } from '@/lib/utils';
+import type { CleaningDecisionType } from '@/types/cleaning';
 
 interface CleaningWorkbenchProps {
   selectedSKU: string;
@@ -20,15 +21,19 @@ interface CleaningWorkbenchProps {
   saveError?: string;
   exceptionPosition: number;
   exceptionCount: number;
+  detectedCount: number;
   modifiedCount: number;
   canUndo: boolean;
+  canBatchAccept: boolean;
+  disabled?: boolean;
   expanded?: boolean;
   onSelectDate: (date: string) => void;
   onValueChange: (value: string) => void;
   onNoteChange: (note: string) => void;
+  onDecision: (decision: CleaningDecisionType) => void;
+  onBatchAccept: () => void;
   onPreviousException: () => void;
   onNextException: () => void;
-  onRestoreOriginal: () => void;
   onUndo: () => void;
   onExpand?: () => void;
 }
@@ -46,15 +51,19 @@ export const CleaningWorkbench: React.FC<CleaningWorkbenchProps> = ({
   saveError,
   exceptionPosition,
   exceptionCount,
+  detectedCount,
   modifiedCount,
   canUndo,
+  canBatchAccept,
+  disabled = false,
   expanded = false,
   onSelectDate,
   onValueChange,
   onNoteChange,
+  onDecision,
+  onBatchAccept,
   onPreviousException,
   onNextException,
-  onRestoreOriginal,
   onUndo,
   onExpand,
 }) => {
@@ -108,6 +117,18 @@ export const CleaningWorkbench: React.FC<CleaningWorkbenchProps> = ({
     onSelectDate(date);
   };
 
+  const handleKeyboardNavigation = (event: React.KeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('input, textarea, select, button, [role="slider"]')) return;
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      onNextException();
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      onPreviousException();
+    }
+  };
+
   React.useEffect(() => {
     const viewport = timelineRef.current;
     if (!viewport || !highlightedDate) return;
@@ -128,7 +149,12 @@ export const CleaningWorkbench: React.FC<CleaningWorkbenchProps> = ({
   }, [highlightedDate]);
 
   return (
-    <section className={cn('enterprise-surface overflow-hidden', expanded && 'flex min-h-0 flex-1 flex-col rounded-none border-0 shadow-none')} aria-labelledby="cleaning-workbench-title">
+    <section
+      className={cn('enterprise-surface overflow-hidden', expanded && 'flex min-h-0 flex-1 flex-col rounded-none border-0 shadow-none')}
+      aria-labelledby="cleaning-workbench-title"
+      onKeyDown={handleKeyboardNavigation}
+      tabIndex={-1}
+    >
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 px-5 py-4">
         <div>
           <p className="enterprise-kicker">Data quality decision</p>
@@ -142,9 +168,23 @@ export const CleaningWorkbench: React.FC<CleaningWorkbenchProps> = ({
           <Badge variant="outline" className="gap-1 border-red-200 bg-red-50 text-red-700">
             <AlertTriangle className="h-3.5 w-3.5" /> {exceptionCount} to review
           </Badge>
+          {detectedCount > exceptionCount && (
+            <Badge variant="outline" className="border-slate-200 bg-slate-50 text-slate-600">
+              {detectedCount - exceptionCount} resolved
+            </Badge>
+          )}
           <Badge variant="outline" className="gap-1 border-blue-200 bg-blue-50 text-blue-700">
             <PencilLine className="h-3.5 w-3.5" /> {modifiedCount} changed
           </Badge>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={onBatchAccept}
+            disabled={!canBatchAccept || disabled}
+          >
+            <CheckCheck className="mr-1.5 h-3.5 w-3.5" /> Accept this SKU’s suggestions
+          </Button>
           {onExpand && (
             <Button type="button" size="sm" variant="outline" onClick={onExpand} aria-label="Open cleaning workbench full screen">
               <Expand className="mr-1.5 h-3.5 w-3.5" /> Full screen
@@ -157,7 +197,7 @@ export const CleaningWorkbench: React.FC<CleaningWorkbenchProps> = ({
         <div className="min-w-0 rounded-xl border border-slate-200 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">Observed and cleaned demand</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Observed, expected, and accepted demand</h3>
               <p className="mt-0.5 text-xs text-slate-500">Select any chart point or period column to inspect it.</p>
             </div>
             <div className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
@@ -176,9 +216,12 @@ export const CleaningWorkbench: React.FC<CleaningWorkbenchProps> = ({
             onPointerCancel={finishDragging}
           >
             <div className="min-w-full" style={{ width: timelineMinWidth }}>
-              <div className="flex items-center gap-5 border-b border-slate-100 px-4 py-2 text-[11px] font-medium text-slate-500">
+              <div className="flex flex-wrap items-center gap-5 border-b border-slate-100 px-4 py-2 text-[11px] font-medium text-slate-500">
                 <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-5 bg-slate-400" /> Observed</span>
-                <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-5 bg-blue-600" /> Cleaned</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-5 rounded-sm bg-blue-100" /> Tolerance</span>
+                <span className="inline-flex items-center gap-1.5"><span className="w-5 border-t border-dashed border-violet-600" /> Expected</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-0.5 w-5 bg-blue-600" /> Accepted</span>
+                <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-amber-100" /> Suggested</span>
                 <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-red-100" /> Needs review</span>
               </div>
               <div
@@ -211,11 +254,12 @@ export const CleaningWorkbench: React.FC<CleaningWorkbenchProps> = ({
           exceptionPosition={exceptionPosition}
           exceptionCount={exceptionCount}
           canUndo={canUndo}
+          disabled={disabled}
           onValueChange={onValueChange}
           onNoteChange={onNoteChange}
+          onDecision={onDecision}
           onPreviousException={onPreviousException}
           onNextException={onNextException}
-          onRestoreOriginal={onRestoreOriginal}
           onUndo={onUndo}
         />
       </div>

@@ -91,9 +91,12 @@ test('upload through independent zone finalization', async ({ page }) => {
   await test.step('review history in the linked cleaning workbench', async () => {
     const workbench = page.getByRole('region', { name: 'Cleaning workbench' });
     await expect(workbench).toBeVisible();
-    await expect(workbench.getByRole('img', { name: /Observed and cleaned demand history/ })).toBeVisible();
+    await expect(workbench.getByRole('img', { name: /Observed, expected, and accepted demand history/ })).toBeVisible();
     await expect(workbench.getByRole('grid', { name: 'Historical cleaning values by period' })).toBeVisible();
     await expect(workbench.getByText('Drag the chart or use the scrollbar below the table', { exact: true })).toBeVisible();
+    await expect(workbench.getByText('Tolerance', { exact: true }).first()).toBeVisible();
+    await expect(workbench.getByText('Expected', { exact: true }).first()).toBeVisible();
+    await expect(workbench.getByText('unexpected zero', { exact: false })).toBeVisible();
 
     const timeline = workbench.locator('[data-cleaning-timeline]');
     await expect.poll(() => timeline.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
@@ -114,14 +117,18 @@ test('upload through independent zone finalization', async ({ page }) => {
     await page.mouse.up();
     await expect.poll(() => timeline.evaluate(element => element.scrollLeft)).toBeGreaterThan(initialScrollLeft + 100);
 
-    const cleanedValue = workbench.getByLabel('Cleaned value');
-    await expect(cleanedValue).toHaveValue('100');
-    await cleanedValue.fill('101');
+    await workbench.getByRole('button', { name: /Accept suggestion/ }).click();
     await expect(workbench.getByText('Saved automatically', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(workbench.getByRole('button', { name: /Undo last change/ })).toBeEnabled();
-    await workbench.getByRole('button', { name: /Undo last change/ }).click();
-    await expect(cleanedValue).toHaveValue('100');
+    await expect(workbench.getByRole('button', { name: /Undo last decision/ })).toBeEnabled();
+    await workbench.getByRole('button', { name: /Undo last decision/ }).click();
     await expect(workbench.getByText('Saved automatically', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(workbench.getByText('Needs review', { exact: true }).first()).toBeVisible();
+
+    await workbench.getByRole('button', { name: /Accept this SKU’s suggestions/ }).click();
+    const batchDialog = page.getByRole('alertdialog');
+    await expect(batchDialog.getByRole('heading', { name: /Accept 1 suggestions/ })).toBeVisible();
+    await batchDialog.getByRole('button', { name: 'Accept suggestions' }).click();
+    await expect(workbench.getByText('0 to review', { exact: true })).toBeVisible({ timeout: 15_000 });
 
     const pageWidth = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
@@ -129,8 +136,24 @@ test('upload through independent zone finalization', async ({ page }) => {
     }));
     expect(pageWidth.scrollWidth).toBeLessThanOrEqual(pageWidth.clientWidth);
   });
-  await page.getByRole('button', { name: 'Approve cleaned data' }).click();
+  const approveCleaning = page.getByRole('button', { name: 'Approve cleaned data' });
+  await expect(approveCleaning).toBeEnabled();
+  await approveCleaning.click();
   await expect(page.getByRole('heading', { name: 'Explore' })).toBeVisible();
+  await expect.poll(async () => {
+    const result = await pgPool.query(
+      `SELECT
+         revision.status,
+         zone.cleaning_snapshot ->> 'version' AS snapshot_version
+       FROM cycle_zone_cleaning_revisions revision
+       JOIN forecast_cycle_zones zone ON zone.id = revision.cycle_zone_id
+       WHERE zone.company_id = $1
+       ORDER BY revision.id DESC
+       LIMIT 1`,
+      [fixture.companyId]
+    );
+    return result.rows[0];
+  }).toMatchObject({ status: 'approved', snapshot_version: '2' });
   const aggregateControl = page.getByText('Aggregate by:', { exact: true }).locator('..');
   await aggregateControl.getByRole('combobox').first().click();
   await page.getByRole('option', { name: 'Brand', exact: true }).click();

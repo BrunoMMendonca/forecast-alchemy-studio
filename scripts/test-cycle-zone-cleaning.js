@@ -200,10 +200,10 @@ try {
        accepted_value, reason_code, explanation, method, method_version,
        updated_by
      ) VALUES
-       ($1, $2, 'SKU-CLEAN', '2025-01-01', 'unresolved', TRUE, TRUE,
+       ($1, $2, 'SKU-CLEAN', '2025-07-01', 'unresolved', TRUE, TRUE,
         100, 60, 45, 75, 5.1, 0.97, 60, NULL, 'outside_expected_range',
         'Observed demand is above the expected range.', 'fixture', '1', $3),
-       ($1, $2, 'SKU-CLEAN', '2025-02-01', 'keep_observed', FALSE, FALSE,
+       ($1, $2, 'SKU-CLEAN', '2025-08-01', 'keep_observed', FALSE, FALSE,
         65, 65, 50, 80, 0, 0.1, 65, 65, 'within_expected_range',
         'Observed demand is within the expected range.', 'fixture', '1', $3)`,
     [owner.companyId, revision.rows[0].id, owner.userId]
@@ -214,6 +214,27 @@ try {
   assert.equal(loadResponse.status, 200, JSON.stringify(loaded));
   assert.equal(loaded.cleaning.counts.unresolved, 1);
   assert.equal(loaded.cleaning.revision.status, 'draft');
+  assert.equal(
+    loaded.cleaning.decisions.find(decision => decision.isException).date,
+    '2025-07-01',
+    'Calendar dates must not shift backward when the server is in daylight-saving time.'
+  );
+  assert.equal(loaded.cleaning.skuCounts[0].skuCode, 'SKU-CLEAN');
+  assert.equal(loaded.cleaning.skuCounts[0].unresolved, 1);
+
+  const retiredDatasetWrite = await fetch(`${baseUrl}/save-cleaned-data`, {
+    method: 'POST',
+    headers: owner.headers,
+    body: JSON.stringify({
+      datasetId: dataset.rows[0].id,
+      cleaningMetadata: { version: 1, operations: [], activeCorrections: {} },
+    }),
+  });
+  assert.equal(retiredDatasetWrite.status, 410);
+  assert.equal(
+    (await retiredDatasetWrite.json()).code,
+    'CYCLE_ZONE_CLEANING_REQUIRED'
+  );
 
   const crossTenant = await fetch(cleaningUrl, { headers: attacker.headers });
   assert.equal(crossTenant.status, 404);
@@ -232,7 +253,7 @@ try {
       revisionId: revision.rows[0].id,
       decisions: [{
         skuCode: 'SKU-CLEAN',
-        date: '2025-01-01',
+        date: '2025-07-01',
         decision: 'accept_suggestion',
       }],
     }),
@@ -240,6 +261,10 @@ try {
   const decisionBody = await decisionResponse.json();
   assert.equal(decisionResponse.status, 200, JSON.stringify(decisionBody));
   assert.equal(decisionBody.decisions[0].acceptedValue, 60);
+  const appliedResponse = await fetch(cleaningUrl, { headers: owner.headers });
+  const appliedBody = await appliedResponse.json();
+  assert.equal(appliedBody.cleaning.appliedDecisions.length, 1);
+  assert.equal(appliedBody.cleaning.appliedDecisions[0].skuCode, 'SKU-CLEAN');
 
   const metadataBeforeApproval = await pgPool.query(
     'SELECT metadata FROM datasets WHERE id = $1',
@@ -253,7 +278,7 @@ try {
   assert.equal(approvalResponse.status, 200, JSON.stringify(approvalBody));
   assert.equal(approvalBody.snapshot.version, 2);
   assert.equal(
-    approvalBody.snapshot.activeCorrections['SKU-CLEAN']['2025-01-01'].correctedValue,
+    approvalBody.snapshot.activeCorrections['SKU-CLEAN']['2025-07-01'].correctedValue,
     60
   );
 
@@ -264,7 +289,7 @@ try {
       revisionId: revision.rows[0].id,
       decisions: [{
         skuCode: 'SKU-CLEAN',
-        date: '2025-01-01',
+        date: '2025-07-01',
         decision: 'custom',
         acceptedValue: 58,
         note: 'Planner confirmed the corrected shipment quantity.',
@@ -288,7 +313,7 @@ try {
       revisionId: revision.rows[0].id,
       decisions: [{
         skuCode: 'SKU-CLEAN',
-        date: '2025-01-01',
+        date: '2025-07-01',
         decision: 'accept_suggestion',
       }],
     }),
@@ -317,7 +342,7 @@ try {
      JOIN cycle_zone_cleaning_decisions decision
        ON decision.revision_id = revision.id
       AND decision.sku_code = 'SKU-CLEAN'
-      AND decision.period_date = '2025-01-01'
+      AND decision.period_date = '2025-07-01'
      WHERE revision.cycle_zone_id = $1`,
     [inheritedZone.id]
   );
@@ -338,7 +363,7 @@ try {
       revisionId: editBody.revision.id,
       decisions: [{
         skuCode: 'SKU-CLEAN',
-        date: '2025-01-01',
+        date: '2025-07-01',
         decision: 'custom',
         acceptedValue: 57,
         note: 'This must be rejected after finalization.',

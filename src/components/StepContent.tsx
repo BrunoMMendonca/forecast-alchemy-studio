@@ -1,5 +1,5 @@
 import { apiFetch } from '@/lib/apiClient';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { DataVisualization } from '@/components/DataVisualization';
 import { OutlierDetection } from '@/components/OutlierDetection';
@@ -15,6 +15,7 @@ import { DatasetLibrary } from '@/components/DatasetLibrary';
 import type { ForecastCycle } from '@/types/forecastCycle';
 import { WorkflowStage, WorkspaceState } from '@/components/forecast-workspace/WorkflowStage';
 import { Badge } from '@/components/ui/badge';
+import type { CleaningWorkflowState } from '@/types/cleaning';
 
 interface StepContentProps {
   currentStep: number;
@@ -83,9 +84,39 @@ export const StepContent: React.FC<StepContentProps> = ({
   const [validationPeriods, setValidationPeriods] = useState(6);
   const [accuracyMetric, setAccuracyMetric] = useState('mape');
   const [seasonalPeriod, setSeasonalPeriod] = useState(12);
+  const [cleaningWorkflow, setCleaningWorkflow] = useState<CleaningWorkflowState>({
+    revisionId: null,
+    revisionStatus: null,
+    unresolved: 0,
+    exceptions: 0,
+    isLoading: true,
+    isAnalyzing: false,
+    isSaving: false,
+    canApprove: false,
+  });
+  const [cleaningApprovalError, setCleaningApprovalError] = useState<string>();
   const activeZone = activeCycle?.zones?.find(
     zone => zone.salesZoneId === processedDataInfo?.salesZoneId
   );
+
+  const handleCleaningStateChange = useCallback((state: CleaningWorkflowState) => {
+    setCleaningWorkflow(state);
+    if (!state.error) setCleaningApprovalError(undefined);
+  }, []);
+
+  useEffect(() => {
+    setCleaningWorkflow({
+      revisionId: null,
+      revisionStatus: null,
+      unresolved: 0,
+      exceptions: 0,
+      isLoading: true,
+      isAnalyzing: false,
+      isSaving: false,
+      canApprove: false,
+    });
+    setCleaningApprovalError(undefined);
+  }, [activeCycle?.id, processedDataInfo?.datasetId, processedDataInfo?.salesZoneId]);
 
   // Reset cleanedData and salesData only when switching to a new dataset
   const prevDatasetIdRef = useRef<number | null>(null);
@@ -204,25 +235,54 @@ export const StepContent: React.FC<StepContentProps> = ({
             meta={activeZone?.status === 'stale' ? <Badge variant="warning">Changes pending</Badge> : undefined}
             footer={processedDataInfo && salesData.length > 0 ? (
               <>
-                <p className="text-xs text-slate-500">Edits are saved automatically. Approval freezes this cycle-zone snapshot.</p>
+                <div>
+                  <p className="text-xs text-slate-500">
+                    {cleaningWorkflow.revisionStatus === 'approved'
+                      ? 'Cleaning is approved and its cycle-zone snapshot is frozen.'
+                      : cleaningWorkflow.isAnalyzing
+                        ? 'Demand patterns are being analyzed.'
+                        : cleaningWorkflow.unresolved > 0
+                          ? `${cleaningWorkflow.unresolved} exception${cleaningWorkflow.unresolved === 1 ? '' : 's'} must be resolved before approval.`
+                          : 'All decisions are autosaved. Approval freezes this cycle-zone snapshot.'}
+                  </p>
+                  {(cleaningApprovalError || cleaningWorkflow.error) && (
+                    <p className="mt-1 text-xs font-medium text-red-700" role="alert">
+                      {cleaningApprovalError || cleaningWorkflow.error}
+                    </p>
+                  )}
+                </div>
                 <Button
                   onClick={async () => {
-                    if (activeCycle?.id && processedDataInfo?.salesZoneId) {
-                      await apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/approve-cleaning`, {
-                        method: 'POST',
-                        headers: {
-                          'Content-Type': 'application/json',
-                          ...(localStorage.getItem('sessionToken')
-                            ? { Authorization: `Bearer ${localStorage.getItem('sessionToken')}` }
-                            : {}),
-                        },
-                        body: JSON.stringify({ cleaningSnapshot: { approvedAt: new Date().toISOString() } }),
-                      });
+                    if (cleaningWorkflow.revisionStatus === 'approved') {
+                      handleStepChange(2);
+                      return;
                     }
+                    if (!activeCycle?.id || !processedDataInfo?.salesZoneId) return;
+                    setCleaningApprovalError(undefined);
+                    const response = await apiFetch(`/api/sop-cycles/${activeCycle.id}/zones/${processedDataInfo.salesZoneId}/approve-cleaning`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({}),
+                    });
+                    if (!response.ok) {
+                      const body = await response.json().catch(() => ({}));
+                      setCleaningApprovalError(body.error || 'Cleaning could not be approved.');
+                      return;
+                    }
+                    setCleaningWorkflow(current => ({ ...current, revisionStatus: 'approved' }));
                     handleStepChange(2);
                   }}
+                  disabled={
+                    cleaningWorkflow.revisionStatus !== 'approved'
+                    && !cleaningWorkflow.canApprove
+                  }
                 >
-                  Approve cleaned data <ArrowRight className="ml-1 h-4 w-4" />
+                  {cleaningWorkflow.revisionStatus === 'approved'
+                    ? 'Continue to explore'
+                    : cleaningWorkflow.unresolved > 0
+                      ? `Resolve ${cleaningWorkflow.unresolved} exceptions`
+                      : 'Approve cleaned data'}
+                  <ArrowRight className="ml-1 h-4 w-4" />
                 </Button>
               </>
             ) : undefined}
@@ -246,6 +306,9 @@ export const StepContent: React.FC<StepContentProps> = ({
                 onImportDataCleaning={onImportDataCleaning}
                 queueSize={queueSize}
                 canonicalDatasetId={processedDataInfo?.datasetId}
+                cycleId={activeCycle?.id}
+                salesZoneId={processedDataInfo?.salesZoneId}
+                onCleaningStateChange={handleCleaningStateChange}
               />
               )}
           </WorkflowStage>
