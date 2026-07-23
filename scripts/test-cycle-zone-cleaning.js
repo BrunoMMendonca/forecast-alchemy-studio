@@ -125,6 +125,58 @@ try {
       dataset.rows[0].id,
     ]
   );
+  const sku = await pgPool.query(
+    `INSERT INTO skus (company_id, division_id, sku_code, created_by)
+     VALUES ($1, $2, 'SKU-CLEAN', $3)
+     RETURNING id`,
+    [owner.companyId, division.rows[0].id, owner.userId]
+  );
+  await pgPool.query(
+    `INSERT INTO time_series_data (
+       company_id, dataset_id, sku_id, sku_code, date, value
+     )
+     SELECT
+       $1, $2, $3, 'SKU-CLEAN',
+       (DATE '2025-01-01' + (period_index || ' months')::interval)::date,
+       CASE WHEN period_index = 5 THEN 300 ELSE 60 + (period_index % 3) END
+     FROM generate_series(0, 11) period_index`,
+    [owner.companyId, dataset.rows[0].id, sku.rows[0].id]
+  );
+  const cleaningUrl = `${baseUrl}/sop-cycles/${cycle.rows[0].id}/zones/${zone.rows[0].id}/cleaning`;
+  const analysisResponse = await fetch(`${cleaningUrl}/analyze`, {
+    method: 'POST',
+    headers: owner.headers,
+    body: JSON.stringify({ threshold: 3.5 }),
+  });
+  const analysisBody = await analysisResponse.json();
+  assert.equal(analysisResponse.status, 201, JSON.stringify(analysisBody));
+  assert.equal(analysisBody.cleaning.revision.analysisMethod, 'adaptive_robust');
+  assert.equal(analysisBody.cleaning.datasetVersionId, dataset.rows[0].id);
+  assert(analysisBody.cleaning.counts.exceptions >= 1);
+  const analyzedException = analysisBody.cleaning.decisions.find(
+    decision => decision.isException
+  );
+  assert.equal(analyzedException.decision, 'unresolved');
+  assert.equal(analyzedException.acceptedValue, null);
+  assert.equal(analyzedException.reviewRequired, true);
+  for (const field of [
+    'expectedValue',
+    'lowerBound',
+    'upperBound',
+    'score',
+    'confidence',
+    'suggestedValue',
+    'reasonCode',
+    'explanation',
+    'method',
+    'methodVersion',
+  ]) {
+    assert.notEqual(analyzedException[field], undefined, `Analysis API is missing ${field}.`);
+  }
+  await pgPool.query(
+    'DELETE FROM cycle_zone_cleaning_revisions WHERE cycle_zone_id = $1',
+    [cycleZone.rows[0].id]
+  );
   const revision = await pgPool.query(
     `INSERT INTO cycle_zone_cleaning_revisions (
        company_id, cycle_zone_id, revision_number, dataset_version_id,
@@ -157,7 +209,6 @@ try {
     [owner.companyId, revision.rows[0].id, owner.userId]
   );
 
-  const cleaningUrl = `${baseUrl}/sop-cycles/${cycle.rows[0].id}/zones/${zone.rows[0].id}/cleaning`;
   const loadResponse = await fetch(cleaningUrl, { headers: owner.headers });
   const loaded = await loadResponse.json();
   assert.equal(loadResponse.status, 200, JSON.stringify(loaded));
@@ -337,6 +388,7 @@ try {
       [companyId]
     );
     await pgPool.query('DELETE FROM user_roles WHERE company_id = $1', [companyId]);
+    await pgPool.query('DELETE FROM skus WHERE company_id = $1', [companyId]);
     await pgPool.query('DELETE FROM audit_logs WHERE company_id = $1', [companyId]);
     await pgPool.query('DELETE FROM users WHERE company_id = $1', [companyId]);
     await pgPool.query('DELETE FROM sales_zones WHERE company_id = $1', [companyId]);

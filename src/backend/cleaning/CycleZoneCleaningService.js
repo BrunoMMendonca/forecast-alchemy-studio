@@ -91,6 +91,7 @@ export async function loadCycleZoneForCleaning(client, req, cycleId, salesZoneId
        zone.*,
        cycle.status AS cycle_status,
        cycle.is_completed AS cycle_is_completed,
+       cycle.frequency AS cycle_frequency,
        cycle.division_id,
        dataset.dataset_hash
      FROM forecast_cycle_zones zone
@@ -504,6 +505,228 @@ export async function updateCleaningDecisions(client, req, cycleId, salesZoneId,
   };
 }
 
+export async function createCleaningAnalysisRevision(
+  client,
+  req,
+  cycleId,
+  salesZoneId,
+  analysis
+) {
+  const zone = await loadCycleZoneForCleaning(client, req, cycleId, salesZoneId, {
+    forUpdate: true,
+  });
+  if (!zone) return null;
+  if (!zone.dataset_version_id) {
+    throw new CleaningValidationError('This cycle zone has no dataset version.');
+  }
+  if (zone.status === 'finalized' || zone.cycle_is_completed) {
+    throw new CleaningConflictError(
+      'Finalized cycle-zone cleaning is immutable.',
+      'FINALIZED_CLEANING_IMMUTABLE'
+    );
+  }
+  if (zone.status === 'excluded') {
+    throw new CleaningConflictError(
+      'Excluded cycle zones cannot be analyzed.',
+      'CYCLE_ZONE_EXCLUDED'
+    );
+  }
+  if (!analysis?.version || !Array.isArray(analysis.series) || analysis.series.length === 0) {
+    throw new CleaningValidationError('Cleaning analysis did not return any SKU series.');
+  }
+  if (Number(analysis.datasetVersionId) !== Number(zone.dataset_version_id)) {
+    throw new CleaningConflictError(
+      'The selected dataset version changed while cleaning analysis was running.',
+      'CLEANING_DATASET_VERSION_CHANGED'
+    );
+  }
+
+  const latest = await getLatestCleaningRevision(client, zone.id);
+  let previousDecisions = new Map();
+  if (
+    latest
+    && Number(latest.dataset_version_id) === Number(zone.dataset_version_id)
+  ) {
+    const previous = await client.query(
+      `SELECT *
+       FROM cycle_zone_cleaning_decisions
+       WHERE revision_id = $1`,
+      [latest.id]
+    );
+    previousDecisions = new Map(previous.rows.map(row => [
+      `${row.sku_code}\u0000${row.period_date instanceof Date
+        ? row.period_date.toISOString().slice(0, 10)
+        : row.period_date}`,
+      row,
+    ]));
+  }
+
+  const revisionNumber = Number(latest?.revision_number || 0) + 1;
+  const created = await client.query(
+    `INSERT INTO cycle_zone_cleaning_revisions (
+       company_id, cycle_zone_id, revision_number, dataset_version_id,
+       status, analysis_method, analysis_version, analysis_config,
+       analysis_summary, series_hash, inherited_from_revision_id,
+       created_by, updated_by
+     ) VALUES (
+       $1, $2, $3, $4, 'draft', 'adaptive_robust', $5, $6, $7, $8,
+       $9, $10, $10
+     )
+     RETURNING *`,
+    [
+      zone.company_id,
+      zone.id,
+      revisionNumber,
+      zone.dataset_version_id,
+      analysis.version,
+      analysis.config || {},
+      analysis.summary || {},
+      analysis.analysisHash || null,
+      latest?.id || null,
+      req.user.id,
+    ]
+  );
+  const revision = created.rows[0];
+  const decisionRows = [];
+  for (const skuSeries of analysis.series) {
+    for (const point of skuSeries.points) {
+      const key = `${skuSeries.skuCode}\u0000${point.date}`;
+      const previous = previousDecisions.get(key);
+      const previousDecision = previous?.decision || null;
+      const preserveDecision = previousDecision && previousDecision !== 'unresolved';
+      const suggestionChanged = preserveDecision
+        && previousDecision === 'accept_suggestion'
+        && Number(previous.suggested_value) !== Number(point.suggestedValue);
+      decisionRows.push({
+        skuCode: skuSeries.skuCode,
+        date: point.date,
+        decision: preserveDecision
+          ? previousDecision
+          : point.isException ? 'unresolved' : 'keep_observed',
+        isException: point.isException,
+        reviewRequired: point.isException
+          ? Boolean(previous?.review_required || suggestionChanged || !preserveDecision)
+          : Boolean(preserveDecision && previous?.review_required),
+        originalValue: point.observedValue,
+        expectedValue: point.expectedValue,
+        lowerBound: point.lowerBound,
+        upperBound: point.upperBound,
+        score: point.score,
+        confidence: point.confidence,
+        suggestedValue: point.suggestedValue,
+        acceptedValue: preserveDecision
+          ? finiteOrNull(previous.accepted_value)
+          : point.isException ? null : point.observedValue,
+        reasonCode: point.reasonCode,
+        explanation: point.explanation,
+        note: preserveDecision ? previous.note : null,
+        method: point.method,
+        methodVersion: point.methodVersion,
+      });
+    }
+  }
+
+  const columnsPerRow = 21;
+  const chunkSize = Math.floor(60000 / columnsPerRow);
+  for (let offset = 0; offset < decisionRows.length; offset += chunkSize) {
+    const chunk = decisionRows.slice(offset, offset + chunkSize);
+    const values = [];
+    const placeholders = chunk.map((row, index) => {
+      const base = index * columnsPerRow;
+      values.push(
+        zone.company_id,
+        revision.id,
+        row.skuCode,
+        row.date,
+        row.decision,
+        row.isException,
+        row.reviewRequired,
+        row.originalValue,
+        row.expectedValue,
+        row.lowerBound,
+        row.upperBound,
+        row.score,
+        row.confidence,
+        row.suggestedValue,
+        row.acceptedValue,
+        row.reasonCode,
+        row.explanation,
+        row.note,
+        row.method,
+        row.methodVersion,
+        req.user.id
+      );
+      return `(${Array.from(
+        { length: columnsPerRow },
+        (_, column) => `$${base + column + 1}`
+      ).join(', ')})`;
+    });
+    await client.query(
+      `INSERT INTO cycle_zone_cleaning_decisions (
+         company_id, revision_id, sku_code, period_date, decision,
+         is_exception, review_required, original_value, expected_value,
+         lower_bound, upper_bound, score, confidence, suggested_value,
+         accepted_value, reason_code, explanation, note, method,
+         method_version, updated_by
+       ) VALUES ${placeholders.join(', ')}`,
+      values
+    );
+  }
+
+  await client.query(
+    `INSERT INTO cycle_zone_cleaning_decision_events (
+       company_id, revision_id, decision_id, sku_code, period_date,
+       event_type, new_value, changed_by
+     )
+     SELECT
+       decision.company_id, decision.revision_id, decision.id,
+       decision.sku_code, decision.period_date, 'analyzed',
+       to_jsonb(decision), $2
+     FROM cycle_zone_cleaning_decisions decision
+     WHERE decision.revision_id = $1
+       AND (
+         decision.is_exception
+         OR decision.decision NOT IN ('keep_observed', 'unresolved')
+       )`,
+    [revision.id, req.user.id]
+  );
+  if (latest?.status === 'draft') {
+    await client.query(
+      `UPDATE cycle_zone_cleaning_revisions
+       SET status = 'superseded',
+           updated_by = $1,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2`,
+      [req.user.id, latest.id]
+    );
+  }
+  if (zone.status !== 'draft') {
+    await mergeStaleSkus(
+      client,
+      zone,
+      analysis.series.map(item => item.skuCode)
+    );
+  }
+  const counts = {
+    total: decisionRows.length,
+    exceptions: decisionRows.filter(row => row.isException).length,
+    unresolved: decisionRows.filter(
+      row => row.isException && (row.decision === 'unresolved' || row.reviewRequired)
+    ).length,
+    changed: decisionRows.filter(
+      row => ['accept_suggestion', 'custom'].includes(row.decision)
+        && row.acceptedValue !== row.originalValue
+    ).length,
+    excluded: decisionRows.filter(row => row.decision === 'exclude').length,
+  };
+  return {
+    zone,
+    revision: serializeRevision(revision),
+    decisions: decisionRows,
+    counts,
+  };
+}
+
 export async function approveCleaningRevision(client, req, cycleId, salesZoneId) {
   const zone = await loadCycleZoneForCleaning(client, req, cycleId, salesZoneId, {
     forUpdate: true,
@@ -558,6 +781,9 @@ export async function approveCleaningRevision(client, req, cycleId, salesZoneId)
       exclusions[row.sku_code] ||= {};
       exclusions[row.sku_code][serialized.date] = {
         originalValue: Number(row.original_value),
+        replacementValue: finiteOrNull(row.suggested_value)
+          ?? finiteOrNull(row.expected_value)
+          ?? Number(row.original_value),
         note: row.note,
       };
     } else if (

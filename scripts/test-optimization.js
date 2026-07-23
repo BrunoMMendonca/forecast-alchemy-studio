@@ -77,6 +77,20 @@ assert.equal(applyCleaningSnapshot(original, frozenSnapshot)[0].Sales, 25);
 const laterMutableSnapshot = structuredClone(frozenSnapshot);
 laterMutableSnapshot.activeCorrections['SKU-1']['2024-01-01'].correctedValue = 99;
 assert.equal(applyCleaningSnapshot(original, frozenSnapshot)[0].Sales, 25);
+const exclusionSnapshot = {
+  exclusions: {
+    'SKU-1': {
+      '2024-01-01': {
+        originalValue: 10,
+        replacementValue: 18,
+        note: 'Observation excluded; robust expectation preserves continuity.'
+      }
+    }
+  }
+};
+const excludedObservation = applyCleaningSnapshot(original, exclusionSnapshot)[0];
+assert.equal(excludedObservation.Sales, 18);
+assert.equal(excludedObservation._excludedObservation, true);
 
 const metrics = calculateForecastMetrics({
   actual: [10, 20],

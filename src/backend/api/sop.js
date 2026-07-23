@@ -6,10 +6,13 @@ import {
   CleaningConflictError,
   cleaningApiResponse,
   CleaningValidationError,
+  createCleaningAnalysisRevision,
   inheritApprovedCleaningRevision,
+  loadCycleZoneForCleaning,
   loadCleaningState,
   updateCleaningDecisions,
 } from '../cleaning/CycleZoneCleaningService.js';
+import { analyzeDatasetSeries } from '../cleaning/CleaningIntelligenceEngine.js';
 
 const router = express.Router();
 
@@ -655,6 +658,62 @@ router.patch('/:cycleId/zones/:salesZoneId', authenticateToken, async (req, res)
     await client.query('ROLLBACK');
     console.error('[sop-cycles:update-zone] Error:', error);
     res.status(500).json({ error: 'Failed to update cycle sales zone.', details: error.message });
+  } finally {
+    client.release();
+  }
+});
+
+router.post('/:cycleId/zones/:salesZoneId/cleaning/analyze', authenticateToken, async (req, res) => {
+  const client = await pgPool.connect();
+  try {
+    const cycleId = parseCycleId(req.params.cycleId);
+    const salesZoneId = parseCycleId(req.params.salesZoneId);
+    if (!cycleId || !salesZoneId) {
+      return res.status(400).json({ error: 'Invalid cycle or sales zone.' });
+    }
+    await client.query('BEGIN');
+    const zone = await loadCycleZoneForCleaning(client, req, cycleId, salesZoneId);
+    if (!zone) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Cycle sales zone not found.' });
+    }
+    if (!zone.dataset_version_id) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'This cycle zone has no dataset version.' });
+    }
+    const rows = await client.query(
+      `SELECT sku_code, date::text AS date, value
+       FROM time_series_data
+       WHERE company_id = $1 AND dataset_id = $2
+       ORDER BY sku_code, date`,
+      [zone.company_id, zone.dataset_version_id]
+    );
+    if (rows.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'The selected dataset version has no time-series rows.' });
+    }
+    const threshold = Number(req.body?.threshold);
+    const analysis = analyzeDatasetSeries(rows.rows, {
+      frequency: zone.cycle_frequency || 'monthly',
+      ...(Number.isFinite(threshold) ? { threshold } : {}),
+    });
+    analysis.datasetVersionId = Number(zone.dataset_version_id);
+    await createCleaningAnalysisRevision(
+      client,
+      req,
+      cycleId,
+      salesZoneId,
+      analysis
+    );
+    const state = await loadCleaningState(client, req, cycleId, salesZoneId);
+    await client.query('COMMIT');
+    return res.status(201).json({
+      success: true,
+      cleaning: cleaningApiResponse(state),
+    });
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    return sendCleaningError(res, error);
   } finally {
     client.release();
   }

@@ -23,6 +23,7 @@ const commands = [
   ['npm', ['run', 'test:enterprise-ui']],
   ['npm', ['run', 'test:cleaning-workbench']],
   ['npm', ['run', 'test:cycle-zone-cleaning']],
+  ['npm', ['run', 'test:cleaning-intelligence']],
   ['npm', ['run', 'test:admin-portal-ui']],
   ['npm', ['run', 'test:admin-portal']],
   ['npm', ['run', 'test:optimization-migration']],

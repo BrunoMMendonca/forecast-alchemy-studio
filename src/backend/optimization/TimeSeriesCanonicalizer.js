@@ -210,9 +210,24 @@ export function canonicalizeTimeSeries(rows, {
 
 export function applyCleaningSnapshot(rows, cleaningSnapshot) {
   const corrections = cleaningSnapshot?.activeCorrections || {};
+  const exclusions = cleaningSnapshot?.exclusions || {};
   return rows.map(row => {
     const sku = String(row['Material Code'] ?? row.sku_code ?? '');
     const date = toUtcDate(row.Date ?? row.date).toISOString().slice(0, 10);
+    const exclusion = exclusions?.[sku]?.[date];
+    if (exclusion) {
+      const replacementValue = Number(exclusion.replacementValue);
+      if (!Number.isFinite(replacementValue)) {
+        throw new Error(`Cleaning snapshot contains an invalid exclusion replacement for ${sku} on ${date}.`);
+      }
+      return {
+        ...row,
+        Date: date,
+        Sales: replacementValue,
+        note: exclusion.note,
+        _excludedObservation: true
+      };
+    }
     const correction = corrections?.[sku]?.[date];
     if (!correction) return row;
     const correctedValue = Number(correction.correctedValue);
