@@ -246,8 +246,14 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
             </Select>
           </div>
 
-          <div className="hidden grid-cols-[minmax(280px,1fr)_140px_205px_130px_175px] gap-4 border-b border-slate-200 bg-white px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400 lg:grid">
-            <span>Dataset source</span><span>Coverage</span><span>History</span><span>Status</span><span className="sr-only">Actions</span>
+          <div className="hidden grid-cols-[minmax(280px,1fr)_140px_205px_130px_175px] gap-4 border-b border-slate-200 bg-white px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-slate-400 lg:grid 2xl:grid-cols-[minmax(260px,1.1fr)_minmax(140px,0.55fr)_minmax(140px,0.55fr)_minmax(140px,0.5fr)_minmax(205px,0.75fr)_minmax(130px,0.5fr)_minmax(175px,0.6fr)]">
+            <span>Dataset source</span>
+            <span className="hidden 2xl:block">Division</span>
+            <span className="hidden 2xl:block">Sales Zone</span>
+            <span>Coverage</span>
+            <span>History</span>
+            <span>Status</span>
+            <span className="sr-only">Actions</span>
           </div>
 
           {visibleDatasets.length === 0 ? (
@@ -261,7 +267,7 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
             return (
               <div
                 key={dataset.id}
-                className={`grid gap-4 border-b border-slate-100 px-5 py-4 last:border-b-0 lg:grid-cols-[minmax(280px,1fr)_140px_205px_130px_175px] lg:items-center ${isActive ? 'bg-blue-50/50' : 'bg-white hover:bg-slate-50/60'}`}
+                className={`grid gap-4 border-b border-slate-100 px-5 py-4 last:border-b-0 lg:grid-cols-[minmax(280px,1fr)_140px_205px_130px_175px] lg:items-center 2xl:grid-cols-[minmax(260px,1.1fr)_minmax(140px,0.55fr)_minmax(140px,0.55fr)_minmax(140px,0.5fr)_minmax(205px,0.75fr)_minmax(130px,0.5fr)_minmax(175px,0.6fr)] ${isActive ? 'bg-blue-50/50' : 'bg-white hover:bg-slate-50/60'}`}
               >
                 <div className="min-w-0">
                   <div className="flex min-w-0 items-center gap-2">
@@ -272,12 +278,23 @@ export const DatasetLibrary: React.FC<DatasetLibraryProps> = ({
                       ) : (
                         <p className="truncate text-sm font-semibold text-slate-950">{dataset.name}</p>
                       )}
-                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                      <p className="mt-0.5 truncate text-xs text-slate-500 2xl:hidden">
                         {[dataset.divisionName, dataset.salesZoneName].filter(Boolean).join(' · ') || 'Unscoped dataset'}
                         {dataset.versionNumber ? ` · v${dataset.versionNumber}` : ''}
                       </p>
+                      <p className="mt-0.5 hidden truncate text-xs text-slate-500 2xl:block">
+                        {dataset.versionNumber ? `Version ${dataset.versionNumber}` : 'Current version'}
+                      </p>
                     </div>
                   </div>
+                </div>
+                <div className="hidden min-w-0 2xl:block">
+                  <p className="truncate text-sm font-medium text-slate-900">{dataset.divisionName || 'Unassigned'}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">Portfolio</p>
+                </div>
+                <div className="hidden min-w-0 2xl:block">
+                  <p className="truncate text-sm font-medium text-slate-900">{dataset.salesZoneName || 'Unassigned'}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">Market scope</p>
                 </div>
                 <div className="flex items-center gap-5 text-sm lg:block">
                   <p className="font-medium text-slate-900">{dataset.summary.skuCount.toLocaleString()} SKUs</p>

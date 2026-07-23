@@ -388,10 +388,17 @@ export const createCleaningMetadata = (
     if (!activeCorrections[sku]) {
       activeCorrections[sku] = {};
     }
+    const existingCorrection = activeCorrections[sku][date];
+    const cleanedItem = cleanedData.find(item =>
+      String(item['Material Code']) === sku && String(item.Date) === date
+    );
+    const correctedValue = Number.isFinite(Number(newValue))
+      ? Number(newValue)
+      : Number(existingCorrection?.correctedValue ?? cleanedItem?.Sales ?? originalValue);
     // Always use the latest operation for each sku/date
     activeCorrections[sku][date] = {
       originalValue,
-      correctedValue: newValue,
+      correctedValue,
       note
     };
   });

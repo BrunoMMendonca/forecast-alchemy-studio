@@ -1,17 +1,14 @@
 import { apiFetch } from '@/lib/apiClient';
-import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { AlertTriangle, Zap, Clock, Maximize2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NormalizedSalesData } from '@/types/forecast';
-import { exportCleaningData, parseCleaningCSV, applyImportChanges, ImportPreview, createCleaningMetadata, generateOperationId, CleaningOperation } from '@/utils/csvUtils';
+import { exportCleaningData, parseCleaningCSV, applyImportChanges, createCleaningMetadata, generateOperationId, CleaningOperation } from '@/utils/csvUtils';
 import { ImportPreviewDialog } from '@/components/ImportPreviewDialog';
-import { OutlierChart } from '@/components/OutlierChart';
-import { OutlierStatistics } from '@/components/OutlierStatistics';
 import { OutlierControls } from '@/components/OutlierControls';
 import { OutlierExportImport } from '@/components/OutlierExportImport';
-import { OutlierDataTable } from '@/components/OutlierDataTable';
-import { DataCleanModal } from './DataCleanModal';
+import { CleaningWorkbench } from '@/components/CleaningWorkbench';
+import { CleaningSaveState } from '@/components/CleaningInspector';
+import { OutlierDataPoint } from '@/components/OutlierDataTable';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import { useSKUStore } from '@/store/skuStore';
 
@@ -25,14 +22,12 @@ interface OutlierDetectionProps {
   canonicalDatasetId?: number;
 }
 
-interface OutlierDataPoint extends NormalizedSalesData {
-  isOutlier: boolean;
-  zScore: number;
-  index: number;
+interface UndoableCleaningChange {
   key: string;
-  originalSales: number;
-  note?: string;
-  [key: string]: any; // Add index signature
+  sku: string;
+  date: string;
+  value: number;
+  note: string;
 }
 
 export const OutlierDetection: React.FC<OutlierDetectionProps> = ({ 
@@ -40,7 +35,6 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
   cleanedData, 
   onDataCleaning, 
   onImportDataCleaning,
-  queueSize = 0,
   onFileNameChange,
   canonicalDatasetId
 }) => {
@@ -64,7 +58,6 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
   
   const [threshold, setThreshold] = useState<number[]>([2.5]);
   const [treatZeroAsOutlier, setTreatZeroAsOutlier] = useState<boolean>(true);
-  const [editingOutliers, setEditingOutliers] = useState<Record<string, { value: number; note: string }>>({});
   const [showImportDialog, setShowImportDialog] = useState<boolean>(false);
   const [importPreviews, setImportPreviews] = useState<any[]>([]);
   const [importErrors, setImportErrors] = useState<string[]>([]);
@@ -72,6 +65,16 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
   const [importFileName, setImportFileName] = useState<string>('');
   const [highlightedDate, setHighlightedDate] = useState<string | undefined>(undefined);
   const [showModal, setShowModal] = useState<boolean>(false);
+  const [draftValue, setDraftValue] = useState<string>('');
+  const [draftNote, setDraftNote] = useState<string>('');
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [saveState, setSaveState] = useState<CleaningSaveState>('idle');
+  const [saveError, setSaveError] = useState<string | undefined>();
+  const [lastChange, setLastChange] = useState<UndoableCleaningChange | null>(null);
+  const draftKeyRef = useRef<string | null>(null);
+  const draftRevisionRef = useRef(0);
+  const cleanedDataRef = useRef<NormalizedSalesData[]>(cleanedData.length > 0 ? cleanedData : data);
+  const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
 
   // Compute SKUs from data
   const skus = useMemo(() => {
@@ -94,14 +97,24 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
   // Reset local state when data changes
   React.useEffect(() => {
     setThreshold([2.5]);
-    setEditingOutliers({});
     setShowImportDialog(false);
     setImportPreviews([]);
     setImportErrors([]);
     setImportMetadata({});
     setImportFileName('');
     setHighlightedDate(undefined);
+    setDraftValue('');
+    setDraftNote('');
+    setDraftDirty(false);
+    setSaveState('idle');
+    setSaveError(undefined);
+    setLastChange(null);
+    draftKeyRef.current = null;
   }, [data]);
+
+  useEffect(() => {
+    cleanedDataRef.current = cleanedData.length > 0 ? cleanedData : data;
+  }, [cleanedData, data]);
 
   // Auto-select first SKU when data changes (using Zustand)
   React.useEffect(() => {
@@ -112,7 +125,9 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
 
   const outlierData = useMemo((): OutlierDataPoint[] => {
     if (effectiveCleanedData.length === 0 || !selectedSKU) return [];
-    const skuData = effectiveCleanedData.filter(d => d['Material Code'] === selectedSKU);
+    const skuData = effectiveCleanedData
+      .filter(d => d['Material Code'] === selectedSKU)
+      .sort((a, b) => new Date(a.Date).getTime() - new Date(b.Date).getTime());
     if (skuData.length < 3) return skuData.map((item, index) => {
       const originalItem = data.find(d => d['Material Code'] === item['Material Code'] && d['Date'] === item['Date']);
       const isZero = treatZeroAsOutlier && Number(item.Sales) === 0;
@@ -158,9 +173,6 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
     return outlierData.filter(d => d.isOutlier);
   }, [outlierData]);
 
-  // Always show all data
-  const filteredOutlierData = outlierData;
-
   const chartData = useMemo(() => {
     if (!selectedSKU || data.length === 0) {
       return [];
@@ -183,7 +195,9 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
         date: originalItem['Date'],
         originalSales: originalItem.Sales,
         cleanedSales: cleanedItem?.Sales ?? originalItem.Sales,
-        outlier: outlierValue
+        outlier: outlierValue,
+        zScore: outlierItem?.zScore,
+        note: outlierItem?.note,
       };
     });
 
@@ -379,299 +393,216 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
     }
   };
 
-  const handleDateClick = (date: string) => {
-    setHighlightedDate(date);
-    // Find the corresponding data point in all data, not just filtered
-    const dataPoint = outlierData.find(d => d['Date'] === date);
-    if (dataPoint) {
-      // Clear any existing editing state
-      setEditingOutliers({});
-      
-      // Temporarily show all data to ensure the element exists
-      const wasHidden = false;
-      
-      // Use setTimeout to ensure the DOM has updated
-      setTimeout(() => {
-        const element = document.getElementById(dataPoint.key);
-        if (element) {
-          element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-        // Restore the previous filter state
-        if (wasHidden) {
-          setEditingOutliers({});
-        }
-      }, 0);
-      
-      // Open the edit mode for this data point
-      handleEditOutlier(dataPoint.key);
-    }
-  };
+  const selectedDataPoint = useMemo(
+    () => outlierData.find(point => point.Date === highlightedDate),
+    [highlightedDate, outlierData],
+  );
 
-  const handleEditOutlier = (key: string) => {
-    const parts = key.split('_');
-    if (parts.length < 3) {
-      console.error('Invalid key format:', key);
+  const selectionSkuRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (outlierData.length === 0) {
+      setHighlightedDate(undefined);
+      selectionSkuRef.current = selectedSKU;
       return;
     }
-    const date = parts[parts.length - 2];
-    const sku = parts.slice(0, -2).join('_');
-    // Search in cleanedData if available, otherwise fall back to data
-    const currentItem = (cleanedData.length > 0 ? cleanedData : data).find(item => item['Material Code'] === sku && item['Date'] === date);
-    if (currentItem) {
-      const note = typeof currentItem.note === 'number' ? String(currentItem.note) : (currentItem.note || '');
-      // If we're already editing this row, close it
-      if (editingOutliers[key]) {
-        setEditingOutliers({});
-        setHighlightedDate(undefined);
-      } else {
-        // Otherwise, close any open row and open this one
-        setEditingOutliers({
-          [key]: {
-            value: currentItem.Sales,
-            note
-          }
-        });
-        setHighlightedDate(date);
-      }
-    } else {
-      console.error('Could not find item for editing:', { sku, date });
+
+    const selectedDateStillExists = highlightedDate && outlierData.some(point => point.Date === highlightedDate);
+    if (selectionSkuRef.current !== selectedSKU || !selectedDateStillExists) {
+      const firstException = outlierData.find(point => point.isOutlier);
+      setHighlightedDate((firstException || outlierData[0]).Date);
+      selectionSkuRef.current = selectedSKU;
     }
-  };
+  }, [highlightedDate, outlierData, selectedSKU]);
 
-  const handleSaveEdit = async (key: string) => {
-    const editingItem = editingOutliers[key];
-    if (!editingItem) return;
+  useEffect(() => {
+    if (!selectedDataPoint) return;
+    if (draftKeyRef.current === selectedDataPoint.key) return;
 
-    const { value, note } = editingItem;
-    const dataPoint = outlierData.find(d => d.key === key);
-    if (!dataPoint) return;
+    draftKeyRef.current = selectedDataPoint.key;
+    setDraftValue(String(selectedDataPoint.Sales));
+    setDraftNote(String(selectedDataPoint.note || ''));
+    setDraftDirty(false);
+    setSaveState('idle');
+    setSaveError(undefined);
+  }, [selectedDataPoint]);
 
-    // Find the original data point
-    const originalItem = data.find(d => 
-      d['Material Code'] === dataPoint['Material Code'] && 
-      d['Date'] === dataPoint['Date']
-    );
-    
-    if (!originalItem) return;
+  const performCleaningSave = useCallback(async (
+    dataPoint: OutlierDataPoint,
+    value: number,
+    note: string,
+    trackUndo = true,
+  ): Promise<boolean> => {
+    const sku = String(dataPoint['Material Code']);
+    const date = dataPoint.Date;
+    const originalItem = data.find(item => item['Material Code'] === sku && item.Date === date);
+    if (!originalItem) return false;
 
-    // Create cleaning operation
-    const newOperation: CleaningOperation = {
-      id: generateOperationId(),
-      timestamp: new Date().toISOString(),
-      type: value !== originalItem.Sales ? 'manual_edit' : 'note_addition',
-      sku: dataPoint['Material Code'],
-      date: dataPoint['Date'],
-      originalValue: originalItem.Sales,
-      newValue: value,
-      note: note || undefined
-    };
-
-    // Load existing cleaning metadata to maintain audit trail
-    let existingOperations: CleaningOperation[] = [];
-    if (canonicalDatasetId) {
-      try {
-        const response = await apiFetch(
-          `/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`,
-          { headers: getAuthHeaders() }
-        );
-        if (response.ok) {
-          const result = await response.json();
-          if (result.success && result.cleaningMetadata) {
-            existingOperations = result.cleaningMetadata.operations || [];
-          }
-        }
-      } catch (err) {
-        console.warn('[OutlierDetection] Could not load existing cleaning metadata:', err);
-      }
+    const baseData = cleanedDataRef.current.length > 0 ? cleanedDataRef.current : data;
+    const previousItem = baseData.find(item => item['Material Code'] === sku && item.Date === date);
+    const previousValue = Number(previousItem?.Sales ?? originalItem.Sales);
+    const previousNote = String(previousItem?.note || '');
+    if (previousValue === value && previousNote === note) {
+      if (draftKeyRef.current === dataPoint.key) setSaveState('saved');
+      return true;
     }
 
-    // Create cleaning metadata with full audit trail
-    const cleaningMetadata = createCleaningMetadata(data, cleanedData, [newOperation], existingOperations);
+    if (draftKeyRef.current === dataPoint.key) {
+      setSaveState('saving');
+      setSaveError(undefined);
+    }
 
-    // Save to backend using metadata approach
     try {
-      if (!canonicalDatasetId) {
-        console.error('[OutlierDetection] No canonical dataset ID available for data cleaning');
-        // Fall back to local state update only
-        const updatedCleanedData = cleanedData.map(item => {
-          if (item['Material Code'] === dataPoint['Material Code'] && item['Date'] === dataPoint['Date']) {
-            return { ...item, Sales: value, note: note || undefined };
-          }
-          return item;
+      const updatedData = baseData.map(item => (
+        item['Material Code'] === sku && item.Date === date
+          ? { ...item, Sales: value, note: note || undefined }
+          : item
+      ));
+
+      if (canonicalDatasetId) {
+        let existingOperations: CleaningOperation[] = [];
+        const metadataResponse = await apiFetch(`/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`);
+        if (metadataResponse.ok) {
+          const result = await metadataResponse.json();
+          existingOperations = result?.cleaningMetadata?.operations || [];
+        }
+
+        const operation: CleaningOperation = {
+          id: generateOperationId(),
+          timestamp: new Date().toISOString(),
+          type: value !== Number(originalItem.Sales) ? 'manual_edit' : 'note_addition',
+          sku,
+          date,
+          originalValue: Number(originalItem.Sales),
+          newValue: value,
+          note: note || undefined,
+        };
+        const cleaningMetadata = createCleaningMetadata(data, updatedData, [operation], existingOperations);
+        const response = await apiFetch('/api/save-cleaned-data', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cleaningMetadata, datasetId: canonicalDatasetId }),
         });
-        onDataCleaning(updatedCleanedData, [dataPoint['Material Code']]);
-        return;
-      }
-
-      console.log('[OutlierDetection] Sending cleaning metadata (handleSaveEdit):', {
-        canonicalDatasetId,
-        canonicalDatasetIdType: typeof canonicalDatasetId,
-        hasCleaningMetadata: !!cleaningMetadata
-      });
-
-      const response = await apiFetch('/api/save-cleaned-data', {
-        method: 'POST',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify({ 
-          cleaningMetadata,
-          datasetId: canonicalDatasetId
-        })
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.details || 'Failed to save cleaning metadata');
-      }
-
-      const result = await response.json();
-      console.log('[OutlierDetection] Saved cleaning metadata:', result);
-
-      // Update local state
-      const baseData = cleanedData.length > 0 ? cleanedData : data;
-      const updatedCleanedData = baseData.map(item => {
-        if (item['Material Code'] === dataPoint['Material Code'] && item['Date'] === dataPoint['Date']) {
-          return { ...item, Sales: value, note: note || undefined };
+        if (!response.ok) {
+          const errorData = await response.json().catch(() => ({}));
+          throw new Error(errorData.details || errorData.error || 'Failed to save cleaning changes.');
         }
-        return item;
-      });
-
-      // Notify parent about the change
-      onDataCleaning(updatedCleanedData, [dataPoint['Material Code']], canonicalDatasetId);
-
-      // Clear editing state
-      setEditingOutliers(prev => {
-        const updated = { ...prev };
-        delete updated[key];
-        return updated;
-      });
-
-      // Show success message
-      toast({
-        title: "Data Updated",
-        description: `Successfully updated ${dataPoint['Material Code']} for ${dataPoint['Date']}`,
-        variant: "default",
-      });
-
-    } catch (error) {
-      console.error('Failed to save cleaning metadata:', error);
-      toast({
-        title: "Save Failed",
-        description: error instanceof Error ? error.message : "Failed to save changes",
-        variant: "destructive",
-      });
-    }
-  };
-
-  const handleCancelEdit = (key: string) => {
-    setEditingOutliers(prev => {
-      const updated = { ...prev };
-      delete updated[key];
-      return updated;
-    });
-    setHighlightedDate(undefined);
-  };
-
-  // Modal save handler
-  const handleModalSave = async (date: string, value: number, note: string) => {
-    // Find the SKU for the highlighted date
-    const dataPoint = outlierData.find(d => d['Date'] === date);
-    if (!dataPoint) return;
-    const sku = dataPoint['Material Code'];
-    
-    // Find the original data point
-    const originalItem = data.find(d => 
-      d['Material Code'] === sku && d['Date'] === date
-    );
-    
-    if (!originalItem) return;
-
-    // Create cleaning operation
-    const newOperation: CleaningOperation = {
-      id: generateOperationId(),
-      timestamp: new Date().toISOString(),
-      type: value !== originalItem.Sales ? 'manual_edit' : 'note_addition',
-      sku: sku,
-      date: date,
-      originalValue: originalItem.Sales,
-      newValue: value,
-      note: note || undefined
-    };
-
-    // Load existing cleaning metadata to maintain audit trail
-    let existingOperations: CleaningOperation[] = [];
-    if (canonicalDatasetId) {
-      try {
-        const response = await apiFetch(
-          `/api/load-cleaning-metadata?datasetId=${canonicalDatasetId}`,
-          { headers: getAuthHeaders() }
-        );
-        if (response.ok) {
-          const result = await response.json();
-          if (result.success && result.cleaningMetadata) {
-            existingOperations = result.cleaningMetadata.operations || [];
-          }
-        }
-      } catch (err) {
-        console.warn('[OutlierDetection] Could not load existing cleaning metadata:', err);
-      }
-    }
-
-    // Create cleaning metadata with full audit trail
-    const cleaningMetadata = createCleaningMetadata(data, cleanedData, [newOperation], existingOperations);
-
-    // Save to backend using metadata approach
-    try {
-      if (!canonicalDatasetId) {
-        console.error('[OutlierDetection] No canonical dataset ID available for data cleaning');
-        // Fall back to local state update only
-        const updatedData = cleanedData.map(item => {
-          if (item['Material Code'] === sku && item['Date'] === date) {
-            return { ...item, Sales: value, note: note || undefined };
-          }
-          return item;
-        });
-        onDataCleaning(updatedData, [sku]);
-        return;
       }
 
-      const response = await apiFetch('/api/save-cleaned-data', {
-        method: 'POST',
-        headers: getAuthHeaders(true),
-        body: JSON.stringify({ 
-          cleaningMetadata,
-          datasetId: canonicalDatasetId
-        })
-      });
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.details || 'Failed to save cleaning metadata');
-      }
-
-      const result = await response.json();
-      console.log('[OutlierDetection] Modal saved cleaning metadata:', result);
-
-      // Update local state
-      const baseData = cleanedData.length > 0 ? cleanedData : data;
-      const updatedData = baseData.map(item => {
-        if (item['Material Code'] === sku && item['Date'] === date) {
-          return { ...item, Sales: value, note: note || undefined };
-        }
-        return item;
-      });
-
-      // Notify parent about the change
+      cleanedDataRef.current = updatedData;
       onDataCleaning(updatedData, [sku], canonicalDatasetId);
-
+      if (trackUndo) {
+        setLastChange({ key: dataPoint.key, sku, date, value: previousValue, note: previousNote });
+      }
+      if (draftKeyRef.current === dataPoint.key) setSaveState('saved');
+      return true;
     } catch (error) {
-      console.error('Failed to save cleaning metadata from modal:', error);
-      toast({
-        title: "Save Failed",
-        description: error instanceof Error ? error.message : "Failed to save changes",
-        variant: "destructive",
-      });
+      const message = error instanceof Error ? error.message : 'Failed to save cleaning changes.';
+      console.error('[OutlierDetection] Autosave failed:', error);
+      if (draftKeyRef.current === dataPoint.key) {
+        setSaveState('error');
+        setSaveError(message);
+      }
+      toast({ title: 'Autosave failed', description: message, variant: 'destructive' });
+      return false;
     }
+  }, [canonicalDatasetId, data, onDataCleaning, toast]);
+
+  const queueCleaningSave = useCallback((
+    dataPoint: OutlierDataPoint,
+    value: number,
+    note: string,
+    trackUndo = true,
+  ) => {
+    const queuedSave = saveQueueRef.current.then(
+      () => performCleaningSave(dataPoint, value, note, trackUndo),
+      () => performCleaningSave(dataPoint, value, note, trackUndo),
+    );
+    saveQueueRef.current = queuedSave;
+    return queuedSave;
+  }, [performCleaningSave]);
+
+  useEffect(() => {
+    if (!draftDirty || !selectedDataPoint) return;
+    const value = Number(draftValue);
+    if (draftValue.trim() === '' || !Number.isFinite(value)) return;
+
+    const revision = draftRevisionRef.current;
+    const timeout = window.setTimeout(async () => {
+      const saved = await queueCleaningSave(selectedDataPoint, value, draftNote);
+      if (saved && revision === draftRevisionRef.current) setDraftDirty(false);
+    }, 700);
+    return () => window.clearTimeout(timeout);
+  }, [draftDirty, draftNote, draftValue, queueCleaningSave, selectedDataPoint]);
+
+  const flushDraft = useCallback(() => {
+    if (!draftDirty || !selectedDataPoint) return;
+    const value = Number(draftValue);
+    if (draftValue.trim() === '' || !Number.isFinite(value)) return;
+    setDraftDirty(false);
+    void queueCleaningSave(selectedDataPoint, value, draftNote);
+  }, [draftDirty, draftNote, draftValue, queueCleaningSave, selectedDataPoint]);
+
+  const handleDateClick = (date: string) => {
+    if (date === highlightedDate) return;
+    flushDraft();
+    setHighlightedDate(date);
   };
+
+  const handleDraftValueChange = (value: string) => {
+    draftRevisionRef.current += 1;
+    setDraftValue(value);
+    setDraftDirty(true);
+    setSaveState('idle');
+    setSaveError(undefined);
+  };
+
+  const handleDraftNoteChange = (note: string) => {
+    draftRevisionRef.current += 1;
+    setDraftNote(note);
+    setDraftDirty(true);
+    setSaveState('idle');
+    setSaveError(undefined);
+  };
+
+  const sortedExceptions = useMemo(
+    () => [...outliers].sort((a, b) => new Date(a.Date).getTime() - new Date(b.Date).getTime()),
+    [outliers],
+  );
+  const exceptionPosition = sortedExceptions.findIndex(point => point.Date === highlightedDate) + 1;
+
+  const selectAdjacentException = (direction: 'previous' | 'next') => {
+    if (sortedExceptions.length === 0) return;
+    const selectedTime = highlightedDate ? new Date(highlightedDate).getTime() : Number.NaN;
+    const target = direction === 'next'
+      ? sortedExceptions.find(point => new Date(point.Date).getTime() > selectedTime) || sortedExceptions[0]
+      : [...sortedExceptions].reverse().find(point => new Date(point.Date).getTime() < selectedTime) || sortedExceptions[sortedExceptions.length - 1];
+    handleDateClick(target.Date);
+  };
+
+  const handleRestoreOriginal = () => {
+    if (!selectedDataPoint) return;
+    handleDraftValueChange(String(selectedDataPoint.originalSales));
+  };
+
+  const handleUndo = async () => {
+    if (!lastChange || lastChange.sku !== selectedSKU) return;
+    const dataPoint = outlierData.find(point => point.Date === lastChange.date);
+    if (!dataPoint) return;
+
+    flushDraft();
+    setHighlightedDate(lastChange.date);
+    draftKeyRef.current = dataPoint.key;
+    setDraftValue(String(lastChange.value));
+    setDraftNote(lastChange.note);
+    setDraftDirty(false);
+    setLastChange(null);
+    await queueCleaningSave(dataPoint, lastChange.value, lastChange.note, false);
+  };
+
+  const modifiedCount = useMemo(
+    () => outlierData.filter(point => Number(point.Sales) !== Number(point.originalSales)).length,
+    [outlierData],
+  );
 
   if (data.length === 0) {
     return (
@@ -682,7 +613,7 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Export/Import Section */}
       <OutlierExportImport
         onExport={handleExportCleaning}
@@ -708,84 +639,36 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
         descriptions={descriptions}
       />
 
-      {/* Statistics */}
-      <OutlierStatistics
-        totalRecords={outlierData.length}
-        outliersCount={outliers.length}
-        cleanRecords={outlierData.length - outliers.length}
-        outlierRate={outlierData.length > 0 ? ((outliers.length / outlierData.length) * 100) : 0}
-      />
-
-      {/* Chart with Expand Button */}
-      <div className="relative h-96">
-        {chartData.length > 0 ? (
-      <OutlierChart 
-        data={chartData} 
-        selectedSKU={selectedSKU} 
-        onDateClick={handleDateClick}
-        highlightedDate={highlightedDate}
-      />
-        ) : (
-          <div className="bg-white rounded-lg p-4 border h-full flex items-center justify-center">
-            <div className="text-center text-gray-500">
-              <p>No chart data available</p>
-              <p className="text-sm mt-2">
-                Selected SKU: {selectedSKU || 'None'}<br/>
-                Data points: {data.length}<br/>
-                Chart data points: {chartData.length}
-              </p>
-            </div>
-          </div>
-        )}
-        <button
-          className="absolute top-4 right-4 bg-white rounded-full shadow p-2 hover:bg-slate-100"
-          title="Expand"
-          onClick={() => setShowModal(true)}
-        >
-          <Maximize2 className="w-5 h-5 text-slate-600" />
-        </button>
-      </div>
-
-      {/* Data Editing Table */}
-      <OutlierDataTable
-        filteredData={filteredOutlierData}
-        selectedSKU={selectedSKU}
-        editingOutliers={editingOutliers}
-        onEditOutlier={handleEditOutlier}
-        onSaveEdit={handleSaveEdit}
-        onCancelEdit={handleCancelEdit}
-        onEditValueChange={(key, value) => setEditingOutliers({
-          ...editingOutliers,
-          [key]: { ...editingOutliers[key], value }
-        })}
-        onEditNoteChange={(key, note) => setEditingOutliers(prev => {
-          const updated = { ...prev };
-          updated[key] = { ...updated[key], note: String(note) };
-          return updated;
-        })}
-        highlightedDate={highlightedDate}
-      />
-
-      {/* Actions */}
-      <div className="flex items-center justify-between bg-slate-50 rounded-lg p-4">
-        <div className="flex items-center space-x-2">
-          {outliers.length > 0 ? (
-            <>
-              <AlertTriangle className="h-5 w-5 text-orange-500" />
-              <span className="text-slate-700">
-                {outliers.length} outlier{outliers.length !== 1 ? 's' : ''} detected for {selectedSKU}
-              </span>
-              <Badge variant="destructive">{outliers.length}</Badge>
-            </>
-          ) : (
-            <>
-              <Zap className="h-5 w-5 text-green-500" />
-              <span className="text-slate-700">No outliers detected for {selectedSKU}</span>
-              <Badge variant="secondary">Clean</Badge>
-            </>
-          )}
+      {chartData.length > 0 ? (
+        <CleaningWorkbench
+          selectedSKU={selectedSKU}
+          description={descriptions[selectedSKU]}
+          chartData={chartData}
+          periodData={outlierData}
+          selectedDataPoint={selectedDataPoint}
+          highlightedDate={highlightedDate}
+          draftValue={draftValue}
+          draftNote={draftNote}
+          saveState={saveState}
+          saveError={saveError}
+          exceptionPosition={exceptionPosition}
+          exceptionCount={sortedExceptions.length}
+          modifiedCount={modifiedCount}
+          canUndo={Boolean(lastChange && lastChange.sku === selectedSKU)}
+          onSelectDate={handleDateClick}
+          onValueChange={handleDraftValueChange}
+          onNoteChange={handleDraftNoteChange}
+          onPreviousException={() => selectAdjacentException('previous')}
+          onNextException={() => selectAdjacentException('next')}
+          onRestoreOriginal={handleRestoreOriginal}
+          onUndo={() => void handleUndo()}
+          onExpand={() => setShowModal(true)}
+        />
+      ) : (
+        <div className="enterprise-surface flex min-h-64 items-center justify-center p-6 text-center text-sm text-slate-500">
+          No cleaning history is available for the selected SKU.
         </div>
-      </div>
+      )}
 
       {/* Import Preview Dialog */}
       <ImportPreviewDialog
@@ -798,24 +681,37 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
         fileName={importFileName}
       />
 
-      {/* Modal for expanded chart and single-row data clean UI */}
-      <DataCleanModal
-        open={showModal}
-        onClose={() => setShowModal(false)}
-        selectedSKU={selectedSKU}
-        setSelectedSKU={setSelectedSKU}
-        threshold={threshold}
-        setThreshold={setThreshold}
-        treatZeroAsOutlier={treatZeroAsOutlier}
-        setTreatZeroAsOutlier={setTreatZeroAsOutlier}
-        cleanedData={cleanedData}
-        originalData={data}
-        highlightedDate={highlightedDate}
-        onDateClick={date => {
-          setHighlightedDate(date);
-        }}
-        onSaveEdit={handleModalSave}
-      />
+      <Dialog open={showModal} onOpenChange={setShowModal}>
+        <DialogContent fullscreen className="overflow-hidden">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Cleaning workbench for {selectedSKU}</DialogTitle>
+          </DialogHeader>
+          <CleaningWorkbench
+            expanded
+            selectedSKU={selectedSKU}
+            description={descriptions[selectedSKU]}
+            chartData={chartData}
+            periodData={outlierData}
+            selectedDataPoint={selectedDataPoint}
+            highlightedDate={highlightedDate}
+            draftValue={draftValue}
+            draftNote={draftNote}
+            saveState={saveState}
+            saveError={saveError}
+            exceptionPosition={exceptionPosition}
+            exceptionCount={sortedExceptions.length}
+            modifiedCount={modifiedCount}
+            canUndo={Boolean(lastChange && lastChange.sku === selectedSKU)}
+            onSelectDate={handleDateClick}
+            onValueChange={handleDraftValueChange}
+            onNoteChange={handleDraftNoteChange}
+            onPreviousException={() => selectAdjacentException('previous')}
+            onNextException={() => selectAdjacentException('next')}
+            onRestoreOriginal={handleRestoreOriginal}
+            onUndo={() => void handleUndo()}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

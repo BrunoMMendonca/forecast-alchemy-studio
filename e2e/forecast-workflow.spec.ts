@@ -33,6 +33,26 @@ test('upload through independent zone finalization', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Datasets', exact: true })).toBeVisible({
     timeout: 30_000,
   });
+  await test.step('use ultrawide workspace capacity without excessive gutters', async () => {
+    await page.setViewportSize({ width: 3425, height: 1189 });
+    const dimensions = await page.evaluate(() => {
+      const workspace = document.querySelector<HTMLElement>('[data-enterprise-workspace]');
+      const main = document.querySelector<HTMLElement>('#application-main');
+      if (!workspace || !main) return null;
+      const workspaceBounds = workspace.getBoundingClientRect();
+      const mainBounds = main.getBoundingClientRect();
+      return {
+        workspaceWidth: workspaceBounds.width,
+        mainWidth: mainBounds.width,
+        leftGutter: workspaceBounds.left - mainBounds.left,
+      };
+    });
+    expect(dimensions).not.toBeNull();
+    expect(dimensions!.workspaceWidth).toBeGreaterThan(2800);
+    expect(dimensions!.workspaceWidth / dimensions!.mainWidth).toBeGreaterThan(0.9);
+    expect(dimensions!.leftGutter).toBeLessThan(130);
+    await page.setViewportSize({ width: 1280, height: 720 });
+  });
   await expect(page.getByRole('navigation', { name: 'Forecast workflow' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Datasets/ })).toHaveAttribute('aria-current', 'step');
   const viewport = await page.evaluate(() => ({
@@ -67,6 +87,47 @@ test('upload through independent zone finalization', async ({ page }) => {
 
   await expect(page.getByRole('heading', { name: 'Clean & Prepare' })).toBeVisible({
     timeout: 30_000,
+  });
+  await test.step('review history in the linked cleaning workbench', async () => {
+    const workbench = page.getByRole('region', { name: 'Cleaning workbench' });
+    await expect(workbench).toBeVisible();
+    await expect(workbench.getByRole('img', { name: /Observed and cleaned demand history/ })).toBeVisible();
+    await expect(workbench.getByRole('grid', { name: 'Historical cleaning values by period' })).toBeVisible();
+    await expect(workbench.getByText('Drag the chart or use the scrollbar below the table', { exact: true })).toBeVisible();
+
+    const timeline = workbench.locator('[data-cleaning-timeline]');
+    await expect.poll(() => timeline.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+    await workbench.locator('[data-cleaning-chart]').scrollIntoViewIfNeeded();
+    const timelineBounds = await timeline.boundingBox();
+    expect(timelineBounds).not.toBeNull();
+    const initialScrollLeft = await timeline.evaluate(element => element.scrollLeft);
+    await page.mouse.move(
+      timelineBounds!.x + timelineBounds!.width - 80,
+      timelineBounds!.y + 170,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      timelineBounds!.x + 120,
+      timelineBounds!.y + 170,
+      { steps: 10 },
+    );
+    await page.mouse.up();
+    await expect.poll(() => timeline.evaluate(element => element.scrollLeft)).toBeGreaterThan(initialScrollLeft + 100);
+
+    const cleanedValue = workbench.getByLabel('Cleaned value');
+    await expect(cleanedValue).toHaveValue('100');
+    await cleanedValue.fill('101');
+    await expect(workbench.getByText('Saved automatically', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(workbench.getByRole('button', { name: /Undo last change/ })).toBeEnabled();
+    await workbench.getByRole('button', { name: /Undo last change/ }).click();
+    await expect(cleanedValue).toHaveValue('100');
+    await expect(workbench.getByText('Saved automatically', { exact: true })).toBeVisible({ timeout: 15_000 });
+
+    const pageWidth = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      clientWidth: document.documentElement.clientWidth,
+    }));
+    expect(pageWidth.scrollWidth).toBeLessThanOrEqual(pageWidth.clientWidth);
   });
   await page.getByRole('button', { name: 'Approve cleaned data' }).click();
   await expect(page.getByRole('heading', { name: 'Explore' })).toBeVisible();

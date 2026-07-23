@@ -1,13 +1,9 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Textarea } from '@/components/ui/textarea';
-import { Save, X, ChevronDown } from 'lucide-react';
+import { AlertTriangle, Check, FileText, PencilLine } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { NormalizedSalesData } from '@/types/forecast';
 
-type OutlierDataPoint = NormalizedSalesData & {
+export type OutlierDataPoint = NormalizedSalesData & {
   isOutlier: boolean;
   zScore: number;
   index: number;
@@ -17,149 +13,115 @@ type OutlierDataPoint = NormalizedSalesData & {
 };
 
 interface OutlierDataTableProps {
-  filteredData: OutlierDataPoint[];
-  selectedSKU: string;
-  editingOutliers: { [key: string]: { value: number; note: string } };
-  onEditOutlier: (key: string) => void;
-  onSaveEdit: (key: string) => void;
-  onCancelEdit: (key: string) => void;
-  onEditValueChange: (key: string, value: number) => void;
-  onEditNoteChange: (key: string, note: string) => void;
+  data: OutlierDataPoint[];
   highlightedDate?: string;
+  onSelectDate: (date: string) => void;
 }
 
+const formatPeriod = (value: string) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString('en-US', { month: 'short', year: '2-digit' });
+};
+
+const formatValue = (value: number) => Number(value).toLocaleString(undefined, {
+  maximumFractionDigits: 2,
+});
+
 export const OutlierDataTable: React.FC<OutlierDataTableProps> = ({
-  filteredData,
-  selectedSKU,
-  editingOutliers,
-  onEditOutlier,
-  onSaveEdit,
-  onCancelEdit,
-  onEditValueChange,
-  onEditNoteChange,
-  highlightedDate
+  data,
+  highlightedDate,
+  onSelectDate,
 }) => {
+  const gridTemplateColumns = `88px repeat(${data.length}, minmax(84px, 1fr))`;
+
+  const renderLabel = (label: string, className?: string) => (
+    <div className={cn('sticky left-0 z-20 flex items-center border-r border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600', className)}>
+      {label}
+    </div>
+  );
+
   return (
-    <div className="bg-white rounded-lg p-4 border">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-slate-800">
-          Edit Data Values - {selectedSKU}
-        </h3>
-      </div>
-      <div className="space-y-3 max-h-96 overflow-y-auto pt-4 pb-4">
-        {filteredData.map((dataPoint, idx) => {
-          const isEditing = editingOutliers.hasOwnProperty(dataPoint.key);
-          const badgeVariant = dataPoint.isOutlier ? "destructive" : "secondary";
-          const hasBeenModified = dataPoint['Sales'] !== dataPoint.originalSales;
-          const isHighlighted = dataPoint['Date'] === highlightedDate;
-          
+    <div className="border-t border-slate-200" role="grid" aria-label="Historical cleaning values by period">
+      <div className="grid min-w-full" style={{ gridTemplateColumns }}>
+        {renderLabel('Period', 'h-10 bg-slate-50')}
+        {data.map(point => {
+          const selected = point.Date === highlightedDate;
           return (
-            <div 
-              key={dataPoint.key}
-              id={dataPoint.key}
-              className={`p-3 rounded-lg mx-4 ${dataPoint.isOutlier ? 'bg-red-50' : 'bg-green-50'} ${isHighlighted ? 'ring-2 ring-blue-500' : ''} ${!isEditing ? 'cursor-pointer hover:bg-opacity-80' : ''}`}
-              onClick={() => {
-                if (isEditing) {
-                  onCancelEdit(dataPoint.key);
-                } else {
-                  onEditOutlier(dataPoint.key);
-                }
-              }}
+            <button
+              key={`period-${point.key}`}
+              type="button"
+              data-period-date={point.Date}
+              className={cn(
+                'h-10 border-r border-slate-200 bg-slate-50 px-2 text-center text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 focus-visible:z-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500',
+                selected && 'bg-blue-50 text-blue-700',
+              )}
+              onClick={() => onSelectDate(point.Date)}
+              aria-pressed={selected}
             >
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center space-x-4">
-                  <div className="text-sm text-slate-600">{dataPoint['Date']}</div>
-                  <div className="text-sm">
-                    <span className="font-medium">Current: {dataPoint['Sales'].toLocaleString()}</span>
-                    <span className="text-slate-500 ml-2">
-                      (Original: {dataPoint.originalSales.toLocaleString()})
-                    </span>
-                  </div>
-                  <Badge variant={badgeVariant} className={`text-xs ${dataPoint.isOutlier ? 'text-white' : 'text-green-800'}`}>
-                    Z-Score: {dataPoint.zScore.toFixed(2)}
-                  </Badge>
-                  {!dataPoint.isOutlier && (
-                    <Badge variant="secondary" className="text-xs text-green-800 bg-green-100">
-                      Clean
-                    </Badge>
-                  )}
-                  {hasBeenModified && (
-                    <Badge variant="outline" className="text-xs text-blue-800 bg-blue-50">
-                      Modified
-                    </Badge>
-                  )}
-                  {dataPoint.note && (
-                    <Badge variant="outline" className="text-xs text-purple-800 bg-purple-50">
-                      Note
-                    </Badge>
-                  )}
-                </div>
-                <ChevronDown className={`transition-transform ml-2 ${isEditing ? 'rotate-180' : 'rotate-0'} text-slate-400`} />
-              </div>
+              {formatPeriod(point.Date)}
+            </button>
+          );
+        })}
 
-              {dataPoint.note && !isEditing && (
-                <div className="text-xs text-purple-700 bg-purple-50 p-2 rounded mt-2">
-                  <strong>Note:</strong> {dataPoint.note}
-                </div>
-              )}
+        {renderLabel('Observed', 'h-11')}
+        {data.map(point => (
+          <button
+            key={`observed-${point.key}`}
+            type="button"
+            className={cn(
+              'h-11 border-r border-t border-slate-100 px-2 text-center text-xs tabular-nums text-slate-600 hover:bg-slate-50 focus-visible:z-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500',
+              point.Date === highlightedDate && 'bg-blue-50/70',
+              point.isOutlier && 'font-semibold text-red-700',
+            )}
+            onClick={() => onSelectDate(point.Date)}
+          >
+            {formatValue(point.originalSales)}
+          </button>
+        ))}
 
-              {isEditing && (
-                <div className={`space-y-3 p-3 rounded ${dataPoint.isOutlier ? 'bg-red-50' : 'bg-green-50'}`} onClick={(e) => e.stopPropagation()}>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs text-slate-600 mb-1 block">New Value</label>
-                      <Input
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        value={editingOutliers[dataPoint.key]?.value === 0 ? '0' : (editingOutliers[dataPoint.key]?.value || '')}
-                        onChange={(e) => {
-                          const value = e.target.value;
-                          if (value === '' || /^\d+$/.test(value)) {
-                            onEditValueChange(dataPoint.key, value === '' ? 0 : Number(value));
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            onSaveEdit(dataPoint.key);
-                          }
-                        }}
-                        className="w-full"
-                      />
-                      <div className="text-xs text-slate-500 mt-1">
-                        Original: {dataPoint.originalSales.toLocaleString()}
-                      </div>
-                    </div>
-                    <div>
-                      <label className="text-xs text-slate-600 mb-1 block">Note (optional)</label>
-                      <Textarea
-                        value={editingOutliers[dataPoint.key]?.note || ''}
-                        onChange={(e) => onEditNoteChange(dataPoint.key, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            onSaveEdit(dataPoint.key);
-                          }
-                        }}
-                        placeholder="Add a note about this change..."
-                        className="w-full resize-none"
-                        rows={2}
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <Button
-                      size="sm"
-                      onClick={() => onSaveEdit(dataPoint.key)}
-                    >
-                      <Save className="h-3 w-3 mr-1" />
-                      Save
-                    </Button>
-                  </div>
-                </div>
+        {renderLabel('Cleaned', 'h-11')}
+        {data.map(point => {
+          const modified = Number(point.Sales) !== Number(point.originalSales);
+          return (
+            <button
+              key={`cleaned-${point.key}`}
+              type="button"
+              className={cn(
+                'h-11 border-r border-t border-slate-100 px-2 text-center text-xs font-medium tabular-nums text-slate-900 hover:bg-slate-50 focus-visible:z-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500',
+                point.Date === highlightedDate && 'bg-blue-50/70 text-blue-800',
+                modified && 'text-blue-700',
               )}
-            </div>
+              onClick={() => onSelectDate(point.Date)}
+            >
+              <span className="inline-flex items-center gap-1">
+                {formatValue(Number(point.Sales))}
+                {modified && <PencilLine className="h-3 w-3" aria-label="Modified" />}
+              </span>
+            </button>
+          );
+        })}
+
+        {renderLabel('Status', 'h-11')}
+        {data.map(point => {
+          const modified = Number(point.Sales) !== Number(point.originalSales);
+          const selected = point.Date === highlightedDate;
+          const status = point.isOutlier ? 'Review' : modified ? 'Changed' : point.note ? 'Note' : 'Clean';
+          const Icon = point.isOutlier ? AlertTriangle : modified ? PencilLine : point.note ? FileText : Check;
+          return (
+            <button
+              key={`status-${point.key}`}
+              type="button"
+              className={cn(
+                'flex h-11 items-center justify-center gap-1 border-r border-t border-slate-100 px-2 text-[11px] font-medium hover:bg-slate-50 focus-visible:z-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500',
+                point.isOutlier ? 'text-red-700' : modified ? 'text-blue-700' : point.note ? 'text-violet-700' : 'text-slate-400',
+                selected && 'bg-blue-50/70',
+              )}
+              onClick={() => onSelectDate(point.Date)}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {status}
+            </button>
           );
         })}
       </div>

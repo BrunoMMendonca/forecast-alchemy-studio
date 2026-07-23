@@ -377,7 +377,7 @@ export const MainLayout: React.FC = () => {
           />
         }
       >
-        <div className="mx-auto w-full max-w-[1720px] px-4 py-5 sm:px-6 sm:py-6 xl:px-8">
+        <div className="enterprise-workspace" data-enterprise-workspace>
           {location.pathname === '/forecast' && currentStep > 0 && processedDataInfo?.divisionId && (
             <ForecastCycleBar
               divisionId={processedDataInfo.divisionId}

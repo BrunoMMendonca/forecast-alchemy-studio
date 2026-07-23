@@ -4,31 +4,48 @@
 
 ## 1. Active Development Plans
 
-### Job Hash Implementation (In Progress)
-**Goal**: Implement SHA-256 hashing (32 hex characters) to avoid redundant optimizations.
+### Cleaning Intelligence Stage 2 (Planned)
+**Goal**: Replace the current global Z-score-only cleaning signal with robust, explainable, time-series-aware detection and correction suggestions.
 
-**Problem**: Currently, the system re-optimizes even when the same data, forecast horizon, model type, and method are used, wasting computational resources.
+**Depends on**: Cleaning Workbench Stage 1 (linked chart, horizontal period grid, exception inspector, autosave, and undo).
 
-**Solution**: 
-- Generate a SHA-256 hash of the job-defining parameters (cleaned historical data, forecast horizon, model type, method)
-- Truncate to 32 hex characters for storage efficiency
-- Store hash in database as `jobHash` column
-- Before creating new jobs, check for existing completed jobs with same hash
-- Skip optimization if duplicate found, reuse previous results
+**Scope**:
+- Add robust Z-score and IQR detection options alongside the current method.
+- Add rolling-median and trend/seasonality-aware expectations so legitimate patterns are not flagged as anomalies.
+- Return lower and upper tolerance bounds for every period.
+- Return a suggested replacement value and method for every detected exception.
+- Explain each detection, for example `unexpected zero`, `outside seasonal range`, or `level shift candidate`.
+- Persist detection method/version separately from the user's accepted cleaned value.
+- Support explicit decisions: accept suggestion, keep observed value, custom correction, and exclude from modelling.
+- Preserve original, suggested, and accepted-cleaned values in the audit trail.
+- Add preview and batch-correction support without mutating immutable dataset history.
 
-**Implementation Steps**:
-1. Add `jobHash` column to jobs table
-2. Create hash generation utility function using Node.js crypto module
-3. Modify job creation logic to generate and store hash
-4. Add deduplication check before job creation
-5. Update frontend to handle reused results
+**Acceptance Criteria**:
+- Trend and seasonal fixtures produce fewer false positives than the global Z-score baseline.
+- Intermittent-demand and unexpected-zero fixtures are covered explicitly.
+- Every exception includes method, score, tolerance range, suggested value, and human-readable reason.
+- Re-running the same method/version/configuration is deterministic.
+- Cleaning decisions remain traceable after dataset reload and cycle-zone snapshot creation.
+- Unit, integration, and browser tests cover single decisions, batch decisions, undo, and stale-work propagation.
 
-**Files to Modify**:
-- `src/backend/db.js` - Add jobHash column
-- `server.js` - Add hash generation and deduplication logic
-- Job creation endpoints in `server.js`
+**Status**: Planned after Cleaning Workbench Stage 1. Do not mark complete until all acceptance criteria are machine-verified.
 
-**Status**: Planning phase - ready for implementation
+### Cleaning Workbench Stage 1 (Completed)
+**Delivered**:
+- One linked chart and horizontal period grid sharing the same timeline viewport.
+- Stable full-history timeline that never changes scale or range when a period is selected.
+- Fixed decision inspector with observed/current values, Z-score, correction value, and note.
+- Debounced, serialized autosave with visible saving, saved, and error states.
+- One-step undo, restore-observed action, and previous/next exception navigation.
+- Linear chart segments, distinct observed/cleaned series, focused exception markers, and reusable full-screen mode.
+- Drag-to-pan chart navigation, a persistent scrollbar below the table, sticky grid labels, and no document-level horizontal overflow.
+
+**Verification**:
+- `npm run test:cleaning-workbench`
+- Browser coverage in `e2e/forecast-workflow.spec.ts`
+- Enforced by `npm run test:ci-release`
+
+**Status**: Completed. Analytical suggestions and tolerance bands remain exclusively in Stage 2 above.
 
 ### Mobile Responsiveness Implementation (Planned)
 **Goal**: Make the application smartphone-friendly with responsive design.
@@ -122,8 +139,6 @@
 4. ✅ Explore - Analytics served from backend
 
 **Next Phase**: Multi-tenancy and user authentication system
-
-### Job Hash Implementation (In Progress)
 
 ---
 
@@ -310,37 +325,5 @@
 - ✅ Consistent visual structure during auto-loading
 - ✅ Improved perceived performance 
 
-### Major UI/UX Enhancements (Completed)
-**Goal**: Improve the data cleaning experience with a fullscreen modal and enhance overall UI layout.
-
-**Problem**: 
-- Data cleaning was limited to a small chart and separate table
-- Job Monitor button overlapped with toasts and other UI elements
-- Logo and branding were not prominently displayed
-- Chart data logic was inconsistent between modal and main view
-
-**Solution**:
-- **Fullscreen Data Clean Modal**: Created a comprehensive modal that combines chart and table editing in one interface
-- **Floating UI Elements**: Moved Job Monitor and Setup buttons to a dedicated floating container at top right
-- **Logo Branding**: Moved logo to a floating container at top left, removed header title
-- **Globalized Controls**: SKU selector, z-score selector, and navigation buttons are now globalized between modal and main app
-- **Chart Data Logic**: Fixed original/cleaned series display to use consistent fallback logic
-- **Enhanced UX**: Added keyboard shortcuts, auto-selecting largest outlier, improved input styling
-
-**Implementation Results**:
-- ✅ Fullscreen modal with chart filling available space and edit table below
-- ✅ Seamless state synchronization between modal and main app
-- ✅ Improved floating UI layout with no overlapping elements
-- ✅ Professional branding with prominent logo placement
-- ✅ Consistent chart data display across all views
-- ✅ Enhanced user experience with keyboard shortcuts and auto-selection
-- ✅ Responsive chart that fills all available space
-- ✅ Modern input styling with blue borders and proper alignment
-
-**Key Technical Details**:
-- Modal uses Radix Dialog with custom CSS for fullscreen display
-- Chart data builds single array with both `originalSales` and `cleanedSales` fields
-- Fallback logic: `cleanedData.length > 0 ? cleanedData : originalData`
-- Globalized state ensures changes in modal update main app and vice versa
-- Keyboard shortcuts: Enter to save (except Shift+Enter in textarea)
-- Auto-selection targets data point with largest outlier z-score when switching SKUs 
+### Legacy Fullscreen Cleaning Modal (Retired)
+The earlier separate full-screen editor and vertical period cards were retired by Cleaning Workbench Stage 1. Full-screen mode now renders the same linked workbench used in the main cleaning step, preventing divergent state and behaviour.

@@ -28,6 +28,10 @@ assert.match(shell, /DropdownMenu/, 'Account controls must use a compact menu.')
 assert.match(mainLayout, /Open optimization queue/, 'Queue access must remain in the command bar.');
 assert.match(mainLayout, /<ExceptionCenter[\s\S]*compact/, 'Exceptions must remain visible in compact command-bar form.');
 assert.doesNotMatch(mainLayout, /fixed\s+right-\d/, 'Primary workspace controls must not float over content.');
+assert.match(mainLayout, /enterprise-workspace/, 'Forecast screens must use the shared fluid workspace.');
+assert.match(mainLayout, /data-enterprise-workspace/, 'The fluid workspace needs a stable browser-test landmark.');
+assert.doesNotMatch(mainLayout, /max-w-\[1720px\]/, 'The legacy 1720px cap wastes ultrawide display space.');
+assert.match(styles, /\.enterprise-workspace[\s\S]*max-width:\s*3000px/, 'The shared workspace must support ultrawide data operations.');
 
 assert.match(navigation, /data-workflow-navigation/, 'The forecast workflow needs a stable navigation landmark.');
 assert.match(navigation, /aria-current=\{current \? 'step'/, 'The active workflow stage must be exposed accessibly.');
@@ -52,6 +56,8 @@ assert((stepContent.match(/<WorkflowStage/g) || []).length >= 5,
 
 assert.match(datasets, /Search datasets, divisions, or zones/, 'Dataset operations need search.');
 assert.match(datasets, /All active/, 'Dataset operations need status filtering.');
+assert.match(datasets, /2xl:grid-cols-\[minmax\(260px,1\.1fr\)/, 'Dataset operations must gain dedicated ultrawide columns.');
+assert.match(datasets, />Division<[\s\S]*>Sales Zone</, 'Ultrawide dataset rows must expose their organization scope.');
 assert.match(datasets, /AlertDialog/, 'Dataset deletion must use an in-product confirmation.');
 assert.doesNotMatch(datasets, /window\.(?:confirm|prompt|alert)/,
   'Dataset operations must not use browser-native dialogs.');

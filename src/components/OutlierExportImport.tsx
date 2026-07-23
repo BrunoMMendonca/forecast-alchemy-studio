@@ -1,7 +1,6 @@
-import React, { useCallback } from 'react';
-import { Button } from '@/components/ui/button';
+import React from 'react';
 import { Download, Upload } from 'lucide-react';
-import { fetchAvailableModels } from '@/utils/modelConfig';
+import { Button } from '@/components/ui/button';
 
 interface OutlierExportImportProps {
   onExport: () => void;
@@ -12,40 +11,20 @@ interface OutlierExportImportProps {
 export const OutlierExportImport: React.FC<OutlierExportImportProps> = ({
   onExport,
   onImportClick,
-  isExportDisabled
-}) => {
-  const handleImportDataCleaning = useCallback(async (importedSKUs: string[]) => {
-    console.log('handleImportDataCleaning called with:', importedSKUs);
-    const allModels = await fetchAvailableModels();
-    console.log('Models used for queueing:', allModels);
-    // TODO: Add job creation logic here using importedSKUs and allModels
-  }, []);
-
-  return (
-    <div className="bg-slate-50 rounded-lg p-4">
-      <h3 className="text-lg font-semibold text-slate-800 mb-3">Data Cleaning Export/Import</h3>
-      <div className="flex items-center gap-3">
-        <Button 
-          variant="outline" 
-          onClick={onImportClick}
-        >
-          <Download className="h-4 w-4 mr-2" />
-          Import Cleaning Data
-        </Button>
-        
-        <Button 
-          variant="outline" 
-          onClick={onExport}
-          disabled={isExportDisabled}
-        >
-          <Upload className="h-4 w-4 mr-2" />
-          Export Cleaning Data
-        </Button>
-        
-        <div className="text-sm text-slate-600">
-          Import previously saved cleaning data or export your cleaning changes
-        </div>
-      </div>
+  isExportDisabled,
+}) => (
+  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+    <div>
+      <p className="text-sm font-medium text-slate-800">Cleaning file</p>
+      <p className="mt-0.5 text-xs text-slate-500">Round-trip corrections and notes when spreadsheet review is required.</p>
     </div>
-  );
-};
+    <div className="flex items-center gap-2">
+      <Button type="button" size="sm" variant="outline" onClick={onImportClick}>
+        <Upload className="mr-1.5 h-3.5 w-3.5" /> Import
+      </Button>
+      <Button type="button" size="sm" variant="outline" onClick={onExport} disabled={isExportDisabled}>
+        <Download className="mr-1.5 h-3.5 w-3.5" /> Export
+      </Button>
+    </div>
+  </div>
+);
