@@ -14,44 +14,32 @@ const client = await pgPool.connect();
 
 try {
   await client.query('BEGIN');
-  await client.query(`SET LOCAL session_replication_role = 'replica'`);
-  const jobs = await client.query(
-    `SELECT id FROM optimization_jobs ORDER BY id DESC LIMIT 2`
-  );
-  assert.equal(jobs.rows.length, 2, 'Monitoring test requires two optimization jobs.');
   await client.query(
-    `UPDATE optimization_jobs
-     SET status = 'running',
-         started_at = CURRENT_TIMESTAMP - INTERVAL '40 minutes',
-         updated_at = CURRENT_TIMESTAMP - INTERVAL '20 minutes'
-     WHERE id = $1`,
-    [jobs.rows[0].id]
+    `CREATE TEMP TABLE optimization_jobs ON COMMIT DROP
+     AS TABLE public.optimization_jobs WITH NO DATA`
   );
   await client.query(
-    `UPDATE optimization_jobs
-     SET status = 'pending',
-         created_at = CURRENT_TIMESTAMP - INTERVAL '20 minutes',
-         updated_at = CURRENT_TIMESTAMP - INTERVAL '20 minutes'
-     WHERE id = $1`,
-    [jobs.rows[1].id]
+    `CREATE TEMP TABLE optimization_worker_heartbeats ON COMMIT DROP
+     AS TABLE public.optimization_worker_heartbeats WITH NO DATA`
+  );
+  await client.query(
+    `INSERT INTO optimization_jobs (status, created_at, started_at, updated_at)
+     VALUES
+       ('running', NOW() - INTERVAL '40 minutes', NOW() - INTERVAL '40 minutes', NOW() - INTERVAL '20 minutes'),
+       ('pending', NOW() - INTERVAL '20 minutes', NULL, NOW() - INTERVAL '20 minutes')`
   );
   await client.query(
     `INSERT INTO optimization_worker_heartbeats (
        worker_id, hostname, process_id, concurrency_limit, active_jobs,
        memory_rss_bytes, last_seen_at
-     ) VALUES ('monitoring-test', 'test-host', 1, 3, 1, 1048576, CURRENT_TIMESTAMP)
-     ON CONFLICT (worker_id)
-     DO UPDATE SET last_seen_at = CURRENT_TIMESTAMP,
-                   concurrency_limit = 3,
-                   active_jobs = 1,
-                   memory_rss_bytes = 1048576`
+     ) VALUES ('monitoring-test', 'test-host', 1, 3, 1, 1048576, CURRENT_TIMESTAMP)`
   );
 
   const metrics = await collectOperationalMetrics(client);
-  assert(metrics.queueDepth.pending >= 1);
-  assert(metrics.queueDepth.running >= 1);
+  assert.equal(metrics.queueDepth.pending, 1);
+  assert.equal(metrics.queueDepth.running, 1);
   assert(metrics.oldestPendingSeconds >= 1100);
-  assert(metrics.staleLeases >= 1);
+  assert.equal(metrics.staleLeases, 1);
   assert(metrics.maxRunningSeconds >= 2300);
   assert(metrics.workers.fresh >= 1);
   assert(metrics.workers.concurrencyLimit >= 3);
