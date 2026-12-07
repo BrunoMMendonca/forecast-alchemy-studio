@@ -1,119 +1,123 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { pgPool, getTimeSeriesData } from '../src/backend/db.js';
+import { createDataset, getTimeSeriesData, insertTimeSeriesData, pgPool } from '../src/backend/db.js';
+import { createForecastTenantFixture, deleteForecastTenantFixture } from '../e2e/fixtures.ts';
 import { OptimizationWorker } from '../src/backend/worker.js';
 import {
   applyCleaningSnapshot,
   canonicalizeTimeSeries
 } from '../src/backend/optimization/TimeSeriesCanonicalizer.js';
 
-const scopeResult = await pgPool.query(`
-  SELECT
-    fcz.id AS cycle_zone_id,
-    fcz.company_id,
-    fcz.sop_cycle_id,
-    fcz.sales_zone_id,
-    fcz.dataset_version_id AS dataset_id,
-    fcz.status AS original_zone_status,
-    d.metadata,
-    tsd.sku_code
-  FROM forecast_cycle_zones fcz
-  JOIN sop_cycles cycle ON cycle.id = fcz.sop_cycle_id
-  JOIN datasets d ON d.id = fcz.dataset_version_id
-  JOIN time_series_data tsd ON tsd.dataset_id = d.id
-  WHERE cycle.status IN ('draft', 'active')
-    AND fcz.status NOT IN ('excluded', 'finalized')
-  GROUP BY fcz.id, d.id, tsd.sku_code
-  HAVING COUNT(*) >= 5
-  ORDER BY fcz.id, tsd.sku_code
-  LIMIT 1
-`);
-assert.equal(scopeResult.rows.length, 1, 'Integration fixture requires an active cycle-zone dataset.');
+const fixture = await createForecastTenantFixture();
+try {
+  const { companyId, divisionId, salesZoneId, userId } = fixture;
+  const skuCode = 'OPTIMIZATION-TEST';
+  const frequency = 'monthly';
+  const source = await pgPool.query(
+    `INSERT INTO dataset_sources (company_id, division_id, sales_zone_id, name, created_by)
+     VALUES ($1, $2, $3, 'Optimization fixture', $4) RETURNING id`,
+    [companyId, divisionId, salesZoneId, userId]
+  );
+  const sourceId = source.rows[0].id;
+  const metadata = { summary: { frequency }, csvHash: crypto.randomUUID() };
+  const datasetId = await createDataset(
+    companyId, divisionId, salesZoneId, sourceId, 'Optimization fixture',
+    '/fixtures/optimization.csv', userId, metadata
+  );
+  const observations = Array.from({ length: 24 }, (_, month) => ({
+    sku_code: skuCode,
+    date: new Date(Date.UTC(2023, month, 1)).toISOString().slice(0, 10),
+    value: 100 + month + month % 4
+  }));
+  await insertTimeSeriesData(datasetId, observations, companyId);
+  const cycle = await pgPool.query(
+    `INSERT INTO sop_cycles (company_id, division_id, name, start_date, frequency, status, created_by)
+     VALUES ($1, $2, 'Optimization fixture', '2025-01-01', 'monthly', 'active', $3) RETURNING id`,
+    [companyId, divisionId, userId]
+  );
+  const cycleId = cycle.rows[0].id;
+  const zone = await pgPool.query(
+    `INSERT INTO forecast_cycle_zones
+       (company_id, sop_cycle_id, sales_zone_id, dataset_source_id, dataset_version_id)
+     VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [companyId, cycleId, salesZoneId, sourceId, datasetId]
+  );
+  const cycleZoneId = zone.rows[0].id;
 
-const scope = scopeResult.rows[0];
-const frequency = scope.metadata?.summary?.frequency || 'monthly';
-const seasonalPeriods = { daily: 7, weekly: 52, monthly: 12, quarterly: 4, yearly: 1 };
-const sourceRows = await getTimeSeriesData(scope.dataset_id, scope.sku_code);
-const firstDate = String(sourceRows[0].date);
-const originalValue = Number(sourceRows[0].value);
-const frozenValue = originalValue + 137;
-const mutableValue = originalValue + 9137;
-const cleaningSnapshot = {
-  version: 1,
-  datasetVersionId: Number(scope.dataset_id),
-  activeCorrections: {
-    [scope.sku_code]: {
-      [firstDate]: {
-        correctedValue: frozenValue,
-        note: 'optimization integration frozen-input fixture'
+  const sourceRows = await getTimeSeriesData(datasetId, skuCode);
+  const firstDate = String(sourceRows[0].date);
+  const originalValue = Number(sourceRows[0].value);
+  const frozenValue = originalValue + 137;
+  const mutableValue = originalValue + 9137;
+  const cleaningSnapshot = {
+    version: 1,
+    datasetVersionId: Number(datasetId),
+    activeCorrections: {
+      [skuCode]: {
+        [firstDate]: {
+          correctedValue: frozenValue,
+          note: 'optimization integration frozen-input fixture'
+        }
       }
     }
-  }
-};
-const cleaningSnapshotHash = crypto
-  .createHash('sha256')
-  .update(JSON.stringify(cleaningSnapshot))
-  .digest('hex');
-const payload = {
-  sku: scope.sku_code,
-  modelTypes: ['linear-trend'],
-  requestedModelId: 'linear_trend',
-  optimizationType: 'grid',
-  datasetId: Number(scope.dataset_id),
-  cycleId: Number(scope.sop_cycle_id),
-  salesZoneId: Number(scope.sales_zone_id),
-  cycleZoneId: Number(scope.cycle_zone_id),
-  metricWeights: { mape: 0.4, rmse: 0.3, mae: 0.2, accuracy: 0.1 },
-  frequency,
-  seasonalPeriod: seasonalPeriods[frequency] || 12,
-  cleaningRevision: 77,
-  cleaningSnapshotHash,
-  cleaningSnapshot,
-  cycleConfiguration: { integrationFixture: true }
-};
+  };
+  const cleaningSnapshotHash = crypto
+    .createHash('sha256')
+    .update(JSON.stringify(cleaningSnapshot))
+    .digest('hex');
+  const payload = {
+    sku: skuCode,
+    modelTypes: ['linear-trend'],
+    requestedModelId: 'linear_trend',
+    optimizationType: 'grid',
+    datasetId,
+    cycleId,
+    salesZoneId,
+    cycleZoneId,
+    metricWeights: { mape: 0.4, rmse: 0.3, mae: 0.2, accuracy: 0.1 },
+    frequency,
+    seasonalPeriod: 12,
+    cleaningRevision: 77,
+    cleaningSnapshotHash,
+    cleaningSnapshot,
+    cycleConfiguration: { integrationFixture: true }
+  };
 
-const originalDatasetMetadata = scope.metadata || {};
-const jobIds = [];
-const createJob = async (reason) => {
-  const jobOptimizationId = crypto.randomUUID();
-  const jobOptimizationHash = crypto.randomUUID().replaceAll('-', '');
-  const inserted = await pgPool.query(
-    `INSERT INTO optimization_jobs (
-       company_id, user_id, sku_code, dataset_id, sop_cycle_id, sales_zone_id,
-       cycle_zone_id, method, payload, reason, batch_id, status, progress,
-       optimization_id, optimization_hash
-     )
-     SELECT $1, user_id, $2, $3, $4, $5, $6, 'grid', $7,
-            $8, $9, 'running', 0, $9, $10
-     FROM optimization_jobs
-     WHERE company_id = $1
-     ORDER BY id DESC
-     LIMIT 1
-     RETURNING *`,
-    [
-      scope.company_id,
-      scope.sku_code,
-      scope.dataset_id,
-      scope.sop_cycle_id,
-      scope.sales_zone_id,
-      scope.cycle_zone_id,
-      payload,
-      reason,
-      jobOptimizationId,
-      jobOptimizationHash
-    ]
-  );
-  assert.equal(inserted.rows.length, 1, 'Integration fixture requires an existing company user.');
-  jobIds.push(inserted.rows[0].id);
-  return inserted.rows[0];
-};
-try {
-  const mutableMetadata = structuredClone(originalDatasetMetadata);
+  const createJob = async (reason) => {
+    const jobOptimizationId = crypto.randomUUID();
+    const jobOptimizationHash = crypto.randomUUID().replaceAll('-', '');
+    const inserted = await pgPool.query(
+      `INSERT INTO optimization_jobs (
+         company_id, user_id, sku_code, dataset_id, sop_cycle_id, sales_zone_id,
+         cycle_zone_id, method, payload, reason, batch_id, status, progress,
+         optimization_id, optimization_hash
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'grid', $8,
+               $9, $10, 'running', 0, $10, $11)
+       RETURNING *`,
+      [
+        companyId,
+        userId,
+        skuCode,
+        datasetId,
+        cycleId,
+        salesZoneId,
+        cycleZoneId,
+        payload,
+        reason,
+        jobOptimizationId,
+        jobOptimizationHash
+      ]
+    );
+    return inserted.rows[0];
+  };
+
+  const mutableMetadata = structuredClone(metadata);
   mutableMetadata.cleaningMetadata = structuredClone(cleaningSnapshot);
-  mutableMetadata.cleaningMetadata.activeCorrections[scope.sku_code][firstDate].correctedValue = mutableValue;
+  mutableMetadata.cleaningMetadata.activeCorrections[skuCode][firstDate].correctedValue = mutableValue;
   await pgPool.query('UPDATE datasets SET metadata = $1 WHERE id = $2', [
     mutableMetadata,
-    scope.dataset_id
+    datasetId
   ]);
 
   const job = await createJob('optimization_integration_fixture');
@@ -164,7 +168,7 @@ try {
   );
   const artifactReference =
     completed.rows[0].evaluation_snapshot.reproducibility.artifactReference.artifacts[0];
-  assert.equal(artifactReference.companyId, scope.company_id);
+  assert.equal(artifactReference.companyId, companyId);
   assert.equal(artifactReference.checksumAlgorithm, 'sha256');
   assert(artifactReference.sizeBytes > 0);
   assert.equal(artifactReference.lineage.jobId, jobId);
@@ -185,7 +189,7 @@ try {
     { frequency }
   ).snapshot.seriesHash;
   const mutableSnapshot = structuredClone(cleaningSnapshot);
-  mutableSnapshot.activeCorrections[scope.sku_code][firstDate].correctedValue = mutableValue;
+  mutableSnapshot.activeCorrections[skuCode][firstDate].correctedValue = mutableValue;
   const mutableHash = canonicalizeTimeSeries(
     applyCleaningSnapshot(modelRows, mutableSnapshot),
     { frequency }
@@ -322,18 +326,6 @@ try {
 
   console.log('Optimization lifecycle integration checks passed.');
 } finally {
-  for (const jobId of jobIds) {
-    await pgPool.query('DELETE FROM forecasts WHERE job_id = $1', [jobId]);
-    await pgPool.query('DELETE FROM optimization_results WHERE job_id = $1', [jobId]);
-    await pgPool.query('DELETE FROM optimization_jobs WHERE id = $1', [jobId]);
-  }
-  await pgPool.query('UPDATE datasets SET metadata = $1 WHERE id = $2', [
-    originalDatasetMetadata,
-    scope.dataset_id
-  ]);
-  await pgPool.query(
-    'UPDATE forecast_cycle_zones SET status = $1 WHERE id = $2',
-    [scope.original_zone_status, scope.cycle_zone_id]
-  );
+  await deleteForecastTenantFixture(fixture.companyId);
   await pgPool.end();
 }
