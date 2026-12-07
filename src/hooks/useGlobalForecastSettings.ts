@@ -10,6 +10,16 @@ export interface GlobalSettings {
   aiForecastModelOptimizationEnabled: boolean;
   aiCsvImportEnabled: boolean;
   aiFailureThreshold: number;
+  largeFileProcessingEnabled: boolean;
+  largeFileThreshold: number;
+  aiReasoningEnabled: boolean;
+  mapeWeight: number;
+  rmseWeight: number;
+  maeWeight: number;
+  accuracyWeight: number;
+  frequency: number;
+  autoDetectFrequency: boolean;
+  csvSeparator: string;
 }
 
 const DEFAULT_SETTINGS: GlobalSettings = {
@@ -17,7 +27,17 @@ const DEFAULT_SETTINGS: GlobalSettings = {
   businessContext: DEFAULT_BUSINESS_CONTEXT,
   aiForecastModelOptimizationEnabled: false,
   aiCsvImportEnabled: true,
-  aiFailureThreshold: 5
+  aiFailureThreshold: 5,
+  largeFileProcessingEnabled: false,
+  largeFileThreshold: 100,
+  aiReasoningEnabled: false,
+  mapeWeight: 0.5,
+  rmseWeight: 0.3,
+  maeWeight: 0.2,
+  accuracyWeight: 0.5,
+  frequency: 1,
+  autoDetectFrequency: false,
+  csvSeparator: ','
 };
 
 interface UseGlobalSettingsProps {
@@ -30,6 +50,16 @@ export const useGlobalSettings = (props?: UseGlobalSettingsProps) => {
   const [aiForecastModelOptimizationEnabled, setaiForecastModelOptimizationEnabledState] = useState<boolean>(DEFAULT_SETTINGS.aiForecastModelOptimizationEnabled);
   const [aiCsvImportEnabled, setAiCsvImportEnabledState] = useState<boolean>(DEFAULT_SETTINGS.aiCsvImportEnabled);
   const [aiFailureThreshold, setAiFailureThresholdState] = useState<number>(DEFAULT_SETTINGS.aiFailureThreshold);
+  const [largeFileProcessingEnabled, setLargeFileProcessingEnabledState] = useState<boolean>(DEFAULT_SETTINGS.largeFileProcessingEnabled);
+  const [largeFileThreshold, setLargeFileThresholdState] = useState<number>(DEFAULT_SETTINGS.largeFileThreshold);
+  const [aiReasoningEnabled, setAiReasoningEnabledState] = useState<boolean>(DEFAULT_SETTINGS.aiReasoningEnabled);
+  const [mapeWeight, setMapeWeightState] = useState<number>(DEFAULT_SETTINGS.mapeWeight);
+  const [rmseWeight, setRmseWeightState] = useState<number>(DEFAULT_SETTINGS.rmseWeight);
+  const [maeWeight, setMaeWeightState] = useState<number>(DEFAULT_SETTINGS.maeWeight);
+  const [accuracyWeight, setAccuracyWeightState] = useState<number>(DEFAULT_SETTINGS.accuracyWeight);
+  const [frequency, setFrequencyState] = useState<number>(DEFAULT_SETTINGS.frequency);
+  const [autoDetectFrequency, setAutoDetectFrequencyState] = useState<boolean>(DEFAULT_SETTINGS.autoDetectFrequency);
+  const [csvSeparator, setCsvSeparatorState] = useState<string>(DEFAULT_SETTINGS.csvSeparator);
 
   // Initialize AI settings
   const { enabled: aiEnabled } = useAISettings();
@@ -45,6 +75,16 @@ export const useGlobalSettings = (props?: UseGlobalSettingsProps) => {
         setaiForecastModelOptimizationEnabledState(settings.aiForecastModelOptimizationEnabled ?? DEFAULT_SETTINGS.aiForecastModelOptimizationEnabled);
         setAiCsvImportEnabledState(settings.aiCsvImportEnabled ?? DEFAULT_SETTINGS.aiCsvImportEnabled);
         setAiFailureThresholdState(settings.aiFailureThreshold ?? DEFAULT_SETTINGS.aiFailureThreshold);
+        setLargeFileProcessingEnabledState(settings.largeFileProcessingEnabled ?? DEFAULT_SETTINGS.largeFileProcessingEnabled);
+        setLargeFileThresholdState(settings.largeFileThreshold ?? DEFAULT_SETTINGS.largeFileThreshold);
+        setAiReasoningEnabledState(settings.aiReasoningEnabled ?? DEFAULT_SETTINGS.aiReasoningEnabled);
+        setMapeWeightState(settings.mapeWeight ?? DEFAULT_SETTINGS.mapeWeight);
+        setRmseWeightState(settings.rmseWeight ?? DEFAULT_SETTINGS.rmseWeight);
+        setMaeWeightState(settings.maeWeight ?? DEFAULT_SETTINGS.maeWeight);
+        setAccuracyWeightState(settings.accuracyWeight ?? DEFAULT_SETTINGS.accuracyWeight);
+        setFrequencyState(settings.frequency ?? DEFAULT_SETTINGS.frequency);
+        setAutoDetectFrequencyState(settings.autoDetectFrequency ?? DEFAULT_SETTINGS.autoDetectFrequency);
+        setCsvSeparatorState(settings.csvSeparator ?? DEFAULT_SETTINGS.csvSeparator);
       }
     } catch (error) {
       // Silent error handling
@@ -62,6 +102,16 @@ export const useGlobalSettings = (props?: UseGlobalSettingsProps) => {
           setaiForecastModelOptimizationEnabledState(settings.aiForecastModelOptimizationEnabled ?? DEFAULT_SETTINGS.aiForecastModelOptimizationEnabled);
           setAiCsvImportEnabledState(settings.aiCsvImportEnabled ?? DEFAULT_SETTINGS.aiCsvImportEnabled);
           setAiFailureThresholdState(settings.aiFailureThreshold ?? DEFAULT_SETTINGS.aiFailureThreshold);
+          setLargeFileProcessingEnabledState(settings.largeFileProcessingEnabled ?? DEFAULT_SETTINGS.largeFileProcessingEnabled);
+          setLargeFileThresholdState(settings.largeFileThreshold ?? DEFAULT_SETTINGS.largeFileThreshold);
+          setAiReasoningEnabledState(settings.aiReasoningEnabled ?? DEFAULT_SETTINGS.aiReasoningEnabled);
+          setMapeWeightState(settings.mapeWeight ?? DEFAULT_SETTINGS.mapeWeight);
+          setRmseWeightState(settings.rmseWeight ?? DEFAULT_SETTINGS.rmseWeight);
+          setMaeWeightState(settings.maeWeight ?? DEFAULT_SETTINGS.maeWeight);
+          setAccuracyWeightState(settings.accuracyWeight ?? DEFAULT_SETTINGS.accuracyWeight);
+          setFrequencyState(settings.frequency ?? DEFAULT_SETTINGS.frequency);
+          setAutoDetectFrequencyState(settings.autoDetectFrequency ?? DEFAULT_SETTINGS.autoDetectFrequency);
+          setCsvSeparatorState(settings.csvSeparator ?? DEFAULT_SETTINGS.csvSeparator);
         } catch (error) {
           // Silent error handling
         }
@@ -81,6 +131,16 @@ export const useGlobalSettings = (props?: UseGlobalSettingsProps) => {
           setaiForecastModelOptimizationEnabledState(settings.aiForecastModelOptimizationEnabled ?? DEFAULT_SETTINGS.aiForecastModelOptimizationEnabled);
           setAiCsvImportEnabledState(settings.aiCsvImportEnabled ?? DEFAULT_SETTINGS.aiCsvImportEnabled);
           setAiFailureThresholdState(settings.aiFailureThreshold ?? DEFAULT_SETTINGS.aiFailureThreshold);
+          setLargeFileProcessingEnabledState(settings.largeFileProcessingEnabled ?? DEFAULT_SETTINGS.largeFileProcessingEnabled);
+          setLargeFileThresholdState(settings.largeFileThreshold ?? DEFAULT_SETTINGS.largeFileThreshold);
+          setAiReasoningEnabledState(settings.aiReasoningEnabled ?? DEFAULT_SETTINGS.aiReasoningEnabled);
+          setMapeWeightState(settings.mapeWeight ?? DEFAULT_SETTINGS.mapeWeight);
+          setRmseWeightState(settings.rmseWeight ?? DEFAULT_SETTINGS.rmseWeight);
+          setMaeWeightState(settings.maeWeight ?? DEFAULT_SETTINGS.maeWeight);
+          setAccuracyWeightState(settings.accuracyWeight ?? DEFAULT_SETTINGS.accuracyWeight);
+          setFrequencyState(settings.frequency ?? DEFAULT_SETTINGS.frequency);
+          setAutoDetectFrequencyState(settings.autoDetectFrequency ?? DEFAULT_SETTINGS.autoDetectFrequency);
+          setCsvSeparatorState(settings.csvSeparator ?? DEFAULT_SETTINGS.csvSeparator);
         } catch (error) {
           // Silent error handling
         }
@@ -96,12 +156,12 @@ export const useGlobalSettings = (props?: UseGlobalSettingsProps) => {
   }, []);
 
   // Save settings to localStorage whenever they change
-  const saveSettings = useCallback((periods: number, context: BusinessContext, grokEnabled: boolean, csvEnabled: boolean, aiFailureThreshold: number) => {
+  const saveSettings = useCallback((periods: number, context: BusinessContext, modelOptimizationEnabled: boolean, csvEnabled: boolean, aiFailureThreshold: number) => {
     try {
       const settings: GlobalSettings = {
         forecastPeriods: periods,
         businessContext: context,
-        aiForecastModelOptimizationEnabled: grokEnabled,
+        aiForecastModelOptimizationEnabled: modelOptimizationEnabled,
         aiCsvImportEnabled: csvEnabled,
         aiFailureThreshold
       };
@@ -166,12 +226,102 @@ export const useGlobalSettings = (props?: UseGlobalSettingsProps) => {
     }
   }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
 
+  const setLargeFileProcessingEnabled = useCallback((enabled: boolean) => {
+    setLargeFileProcessingEnabledState(enabled);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('largeFileProcessingEnabled');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setLargeFileThreshold = useCallback((threshold: number) => {
+    setLargeFileThresholdState(threshold);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('largeFileThreshold');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setAiReasoningEnabled = useCallback((enabled: boolean) => {
+    setAiReasoningEnabledState(enabled);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('aiReasoningEnabled');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setMapeWeight = useCallback((weight: number) => {
+    setMapeWeightState(weight);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('mapeWeight');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setRmseWeight = useCallback((weight: number) => {
+    setRmseWeightState(weight);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('rmseWeight');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setMaeWeight = useCallback((weight: number) => {
+    setMaeWeightState(weight);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('maeWeight');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setAccuracyWeight = useCallback((weight: number) => {
+    setAccuracyWeightState(weight);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('accuracyWeight');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setFrequency = useCallback((freq: number) => {
+    setFrequencyState(freq);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('frequency');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setAutoDetectFrequency = useCallback((enabled: boolean) => {
+    setAutoDetectFrequencyState(enabled);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('autoDetectFrequency');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
+  const setCsvSeparator = useCallback((separator: string) => {
+    setCsvSeparatorState(separator);
+    saveSettings(forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold);
+    if (onSettingsChangeRef.current) {
+      onSettingsChangeRef.current('csvSeparator');
+    }
+  }, [forecastPeriods, businessContext, aiForecastModelOptimizationEnabled, aiCsvImportEnabled, aiFailureThreshold, saveSettings]);
+
   const resetToDefaults = useCallback(() => {
     setForecastPeriodsState(DEFAULT_SETTINGS.forecastPeriods);
     setBusinessContextState(DEFAULT_SETTINGS.businessContext);
     setaiForecastModelOptimizationEnabledState(DEFAULT_SETTINGS.aiForecastModelOptimizationEnabled);
     setAiCsvImportEnabledState(DEFAULT_SETTINGS.aiCsvImportEnabled);
     setAiFailureThresholdState(DEFAULT_SETTINGS.aiFailureThreshold);
+    setLargeFileProcessingEnabledState(DEFAULT_SETTINGS.largeFileProcessingEnabled);
+    setLargeFileThresholdState(DEFAULT_SETTINGS.largeFileThreshold);
+    setAiReasoningEnabledState(DEFAULT_SETTINGS.aiReasoningEnabled);
+    setMapeWeightState(DEFAULT_SETTINGS.mapeWeight);
+    setRmseWeightState(DEFAULT_SETTINGS.rmseWeight);
+    setMaeWeightState(DEFAULT_SETTINGS.maeWeight);
+    setAccuracyWeightState(DEFAULT_SETTINGS.accuracyWeight);
+    setFrequencyState(DEFAULT_SETTINGS.frequency);
+    setAutoDetectFrequencyState(DEFAULT_SETTINGS.autoDetectFrequency);
+    setCsvSeparatorState(DEFAULT_SETTINGS.csvSeparator);
     saveSettings(DEFAULT_SETTINGS.forecastPeriods, DEFAULT_SETTINGS.businessContext, DEFAULT_SETTINGS.aiForecastModelOptimizationEnabled, DEFAULT_SETTINGS.aiCsvImportEnabled, DEFAULT_SETTINGS.aiFailureThreshold);
     if (onSettingsChangeRef.current) {
       onSettingsChangeRef.current('forecastPeriods');
@@ -189,6 +339,26 @@ export const useGlobalSettings = (props?: UseGlobalSettingsProps) => {
     setAiCsvImportEnabled,
     aiFailureThreshold,
     setAiFailureThreshold,
+    largeFileProcessingEnabled,
+    setLargeFileProcessingEnabled,
+    largeFileThreshold,
+    setLargeFileThreshold,
+    aiReasoningEnabled,
+    setAiReasoningEnabled,
+    mapeWeight,
+    setMapeWeight,
+    rmseWeight,
+    setRmseWeight,
+    maeWeight,
+    setMaeWeight,
+    accuracyWeight,
+    setAccuracyWeight,
+    frequency,
+    setFrequency,
+    autoDetectFrequency,
+    setAutoDetectFrequency,
+    csvSeparator,
+    setCsvSeparator,
     resetToDefaults,
     setOnSettingsChange
   };

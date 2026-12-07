@@ -2,37 +2,28 @@ import React from 'react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import { Download, ChevronLeft, ChevronRight } from 'lucide-react';
-import { ForecastResult } from '@/pages/Index';
 import { useToast } from '@/hooks/use-toast';
+import { useSKUStore } from '@/store/skuStore';
 
-interface ForecastControlsProps {
-  skus: string[];
-  selectedSKU: string;
-  onSKUChange: (sku: string) => void;
-  results: ForecastResult[];
-  descriptions?: Record<string, string>;
-}
-
-export const ForecastControls: React.FC<ForecastControlsProps> = ({
-  skus,
-  selectedSKU,
-  onSKUChange,
-  results,
-  descriptions
-}) => {
+export const ForecastControls: React.FC = () => {
   const { toast } = useToast();
   
+  const selectedSKU = useSKUStore(state => state.selectedSKU);
+  const setSelectedSKU = useSKUStore(state => state.setSelectedSKU);
+  const skus = useSKUStore(state => state.skus);
+  const descriptions = useSKUStore(state => state.descriptions);
+  const results = useSKUStore(state => state.results);
   const currentIndex = skus.indexOf(selectedSKU);
   
   const handlePrevSKU = () => {
     if (currentIndex > 0) {
-      onSKUChange(skus[currentIndex - 1]);
+      setSelectedSKU(skus[currentIndex - 1]);
     }
   };
   
   const handleNextSKU = () => {
     if (currentIndex < skus.length - 1) {
-      onSKUChange(skus[currentIndex + 1]);
+      setSelectedSKU(skus[currentIndex + 1]);
     }
   };
 
@@ -40,7 +31,7 @@ export const ForecastControls: React.FC<ForecastControlsProps> = ({
     if (results.length === 0) return;
 
     // Create CSV content
-    const headers = ['SKU', 'Model', 'Date', 'Predicted Value', 'Accuracy %'];
+    const headers = ['SKU', 'Model', 'Date', 'Predicted Value', 'Performance'];
     const rows = results.flatMap(result => 
       result.predictions.map(prediction => [
         result.sku,
@@ -85,13 +76,10 @@ export const ForecastControls: React.FC<ForecastControlsProps> = ({
           >
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <Select value={selectedSKU} onValueChange={onSKUChange}>
+          <Select value={selectedSKU} onValueChange={setSelectedSKU}>
             <SelectTrigger className="w-48">
               <SelectValue placeholder="Select SKU">
-                {selectedSKU ? (() => {
-                  const desc = descriptions?.[selectedSKU];
-                  return desc ? `${selectedSKU} - ${desc}` : selectedSKU;
-                })() : ''}
+                {selectedSKU ? (descriptions?.[selectedSKU] ? `${selectedSKU} - ${descriptions[selectedSKU]}` : selectedSKU) : ''}
               </SelectValue>
             </SelectTrigger>
             <SelectContent>

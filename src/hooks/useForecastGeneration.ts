@@ -1,18 +1,22 @@
-
-import { useCallback, useRef, useMemo } from 'react';
-import { SalesData, ForecastResult } from '@/pages/Index';
+import { useCallback, useRef, useMemo, useState } from 'react';
+import { ForecastResult } from '@/types/forecast';
+import { SalesData } from '@/types/forecast';
 import { ModelConfig } from '@/types/forecast';
-import { generateForecastsForSKU } from '@/utils/forecastGenerator';
 import { useToast } from '@/hooks/use-toast';
+import { generateForecasts as generateForecastsFromBackend } from '@/services/forecastService';
 
 export const useForecastGeneration = (
   selectedSKU: string,
   data: SalesData[],
   models: ModelConfig[],
   forecastPeriods: number,
-  onForecastGeneration?: (results: ForecastResult[], selectedSKU: string) => void
+  onForecastGeneration?: (results: ForecastResult[], selectedSKU: string) => void,
+  aiForecastModelOptimizationEnabled: boolean = true
 ) => {
   const { toast } = useToast();
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationProgress, setGenerationProgress] = useState(0);
+  const [generationProgressMessage, setGenerationProgressMessage] = useState('');
   const forecastGenerationInProgressRef = useRef<boolean>(false);
   const lastForecastGenerationHashRef = useRef<string>('');
 
@@ -24,7 +28,7 @@ export const useForecastGeneration = (
     const hashData = enabledModels.map(m => ({
       id: m.id,
       enabled: m.enabled,
-      params: m.optimizedParameters || m.parameters
+      params: m.gridParameters || m.parameters
     }));
     
     return JSON.stringify(hashData);
@@ -32,7 +36,7 @@ export const useForecastGeneration = (
 
   const generateForecasts = useCallback(async () => {
     if (!selectedSKU || models.length === 0) return;
-    if (forecastGenerationInProgressRef.current) {
+    if (forecastGenerationInProgressRef.current || isGenerating) {
       return;
     }
 
@@ -46,14 +50,24 @@ export const useForecastGeneration = (
 
     try {
       forecastGenerationInProgressRef.current = true;
+      setIsGenerating(true);
+      setGenerationProgress(0);
+      setGenerationProgressMessage('Initializing forecast generation...');
       lastForecastGenerationHashRef.current = modelsHash;
       
-      const results = await generateForecastsForSKU(
-        selectedSKU,
+      setGenerationProgress(25);
+      setGenerationProgressMessage('Preparing data for backend...');
+      
+      // Call the backend forecast generation API
+      const results = await generateForecastsFromBackend({
+        sku: selectedSKU,
         data,
         models,
         forecastPeriods
-      );
+      });
+      
+      setGenerationProgress(100);
+      setGenerationProgressMessage('Forecast generation complete!');
       
       if (onForecastGeneration) {
         onForecastGeneration(results, selectedSKU);
@@ -67,12 +81,18 @@ export const useForecastGeneration = (
       });
     } finally {
       forecastGenerationInProgressRef.current = false;
+      setIsGenerating(false);
+      setGenerationProgress(0);
+      setGenerationProgressMessage('');
     }
-  }, [selectedSKU, data, modelsHash, forecastPeriods, onForecastGeneration, toast]);
+  }, [selectedSKU, data, modelsHash, forecastPeriods, onForecastGeneration, toast, isGenerating]);
 
   return {
     modelsHash,
     generateForecasts,
-    lastForecastGenerationHashRef
+    lastForecastGenerationHashRef,
+    isGenerating,
+    generationProgress,
+    generationProgressMessage
   };
 };

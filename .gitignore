@@ -11,6 +11,18 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+playwright-report/
+test-results/
+test-data/generated/
+benchmark/results/
+.artifacts/
 
 # Editor directories and files
 .vscode/*

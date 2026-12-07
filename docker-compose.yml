@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: forecast-alchemy-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${PGDATABASE:-forecast_alchemy}
+      POSTGRES_USER: ${PGUSER:-postgres}
+      POSTGRES_PASSWORD: ${PGPASSWORD:-forecast_alchemy_dev}
+    ports:
+      - "${PGPORT:-5432}:5432"
+    volumes:
+      - forecast_alchemy_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-postgres} -d ${PGDATABASE:-forecast_alchemy}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  forecast_alchemy_postgres_data:

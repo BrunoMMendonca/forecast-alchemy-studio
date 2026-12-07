@@ -1,8 +1,8 @@
 
 import { useState, useCallback, useEffect } from 'react';
-import { SalesData, ForecastResult } from '@/pages/Index';
+import { SalesData, ForecastResult } from '@/types/forecast';
 import { ModelConfig } from '@/types/forecast';
-import { generateForecastsForSKU } from '@/utils/forecastGenerator';
+import { generateForecasts as generateForecastsFromBackend } from '@/services/forecastService';
 
 export const useForecastEngine = (
   selectedSKU: string,
@@ -29,17 +29,16 @@ export const useForecastEngine = (
       return;
     }
 
-    console.log('useForecastEngine: Generating forecasts for SKU:', selectedSKU, 'Grok API enabled:', aiForecastModelOptimizationEnabled);
+    console.log('useForecastEngine: Generating forecasts for SKU:', selectedSKU, 'AI model optimization enabled:', aiForecastModelOptimizationEnabled);
     setIsGenerating(true);
     
     try {
-      const forecastResults = await generateForecastsForSKU(
-        selectedSKU,
+      const forecastResults = await generateForecastsFromBackend({
+        sku: selectedSKU,
         data,
         models,
-        forecastPeriods,
-        aiForecastModelOptimizationEnabled
-      );
+        forecastPeriods
+      });
       
       setResults(forecastResults);
     } catch (error) {

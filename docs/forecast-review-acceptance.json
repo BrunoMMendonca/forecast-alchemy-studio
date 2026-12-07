@@ -1,0 +1,15 @@
+{
+  "feature": "Forecast Decision Workspace",
+  "criteria": [
+    "Review displays cycle, division, sales-zone, and dataset-version scope.",
+    "Review defaults to a portfolio exception view and supports attribute-group and SKU levels.",
+    "Each forecastable SKU has a ranked system recommendation.",
+    "Users can accept one recommendation or all pending recommendations.",
+    "Alternative model choices require an audited reason.",
+    "Manual parameters are never populated or selected implicitly.",
+    "Manual parameter changes require an audited reason.",
+    "Review progress blocks continuation until every forecastable SKU has a decision.",
+    "Finalize receives one reviewed forecast per SKU and cannot change model selection.",
+    "The release gate runs the Review workspace contract test."
+  ]
+}

@@ -1,119 +1,344 @@
-# Queue Processing & Job Management: Implementation Guide
+# Queue Processing & Job Management: A Technical Guide
 
-## 1. Core Principles
+*This document outlines the backend job queue system that manages optimization tasks, ensuring reliable processing and real-time status updates with enhanced UI features.*
 
-- **Single Source of Truth:** The queue state is managed globally (React context/store), ensuring all mutations and reads are consistent and up-to-date.
-- **Job Types:** Supports both AI (Grok API) and Grid Search optimizations, with robust enable/disable logic for AI jobs.
-- **Persistence:** The queue state is persisted to localStorage and restored on app load, ensuring jobs are not lost on refresh.
-- **Defensive Filtering:** AI jobs are filtered out immediately if AI is disabled, both when adding jobs and via a dedicated effect.
-- **Failure Handling:** Consecutive AI failures trigger automatic disabling of AI optimization and removal of all AI jobs from the queue.
-- **Logging:** Logging is concise and focused on key events (job add, remove, process, error, AI job removal), with summary logs for queue state.
+## Key Features
+- Real-time status updates and progress tracking
+- User-friendly queue management interface
+- Visual indicators for job status and progress
+- **Merged Jobs:** Duplicate jobs are now marked as 'Merged' (replacing 'Skipped'), with clear banners, tooltips, and batch-level progress summaries in the UI.
 
----
+## 1. Core Problem / Use Case
 
-## 2. How It Works
+The application needs to handle long-running optimization tasks without blocking the UI. Users need real-time visibility into optimization progress, the ability to manage jobs, and a clear understanding of which models are being processed.
 
-### A. Queue Lifecycle
-
-- **Adding Jobs:**
-  - Jobs are added to the queue when new data is uploaded, cleaned, or when settings change (see `Optimization reassons.md`).
-  - Defensive checks ensure AI jobs are only added if both global AI features and AI optimization are enabled.
-  - Each job includes SKU, model, method (AI/Grid), and a reason for tracking.
-
-- **Processing Jobs:**
-  - The queue is processed sequentially, one job at a time, using a local reference to track remaining jobs.
-  - After each job is processed, it is removed from the queue and the global state is updated.
-  - If jobs are added during processing, the local reference ensures the new jobs are picked up in the next processing cycle.
-
-- **AI Job Removal:**
-  - An effect watches for changes to AI enable/disable settings.
-  - When AI is disabled, all AI jobs are immediately removed from the queue, and a summary log is generated.
-
-- **AI Failure Threshold:**
-  - If AI jobs fail consecutively (configurable threshold), AI optimization is automatically disabled and all AI jobs are removed.
-  - A toast/notification is shown to the user.
-
-- **Persistence:**
-  - The queue is saved to localStorage after every mutation (add, remove, clear, AI job removal).
-  - On app load, the queue is restored from localStorage, with AI jobs filtered out if AI is disabled.
+**Key Requirements:**
+- Asynchronous processing of optimization jobs
+- Real-time status updates and progress tracking
+- User-friendly queue management interface
+- Visual indicators for job status and progress
+- Batch management and priority handling
+- Error handling and recovery mechanisms
 
 ---
 
-## 3. Technical Details
+## 2. How It Works: The Job Queue Architecture
 
-### A. Queue Structure
+### A. Backend Components
 
-- The queue is an array of job objects, each with:
-  - `sku`: The SKU being optimized
-  - `modelId`: The model to optimize
-  - `method`: 'ai' or 'grid'
-  - `reason`: Why the job was added (e.g., 'csv_upload_sales_data')
+**Job Queue**: SQLite-based persistent queue (`forecast-jobs.db`)
+- Stores all optimization jobs with status, priority, and metadata
+- Ensures jobs persist across server restarts
+- Supports batch operations and job relationships
 
-### B. Key Code Points
+**Worker Process**: Background process that processes jobs from the queue
+- Continuously polls for pending jobs
+- Updates job status in real-time
+- Handles job failures and retries
 
-- **Adding Jobs:**
-  - All job additions go through a single function that checks AI enablement before adding AI jobs.
-  - Logs the number and type of jobs added, and the queue state after addition.
+**Status API**: REST endpoints that provide real-time job status
+- `/api/jobs/status` - Get current job status and queue information
+- `/api/jobs/cancel/:id` - Cancel a specific optimization
+- `/api/jobs/pause/:id` - Pause a specific optimization
+- `/api/jobs/resume/:id` - Resume a paused optimization
+- `/api/jobs/clear-completed` - Clear all completed jobs
+- `/api/jobs/reset` - Reset all optimizations
 
-- **Processing Jobs:**
-  - Uses a local `remainingItems` array to avoid stale state and infinite loops.
-  - After each job, updates both the local array and the global queue state.
-  - Logs each job as it is processed and when it is removed.
+### B. Frontend Components
 
-- **AI Job Removal Effect:**
-  - Runs whenever AI enablement changes.
-  - If AI is disabled, filters out all AI jobs and updates the queue.
-  - Logs before and after state for transparency.
+**OptimizationQueue**: Main queue display component with enhanced UI
+- Comprehensive model status table
+- Real-time updates and progress tracking
+- Action controls for job management
 
-- **AI Failure Handling:**
-  - Tracks consecutive AI failures.
-  - On threshold, disables AI optimization, removes AI jobs, and notifies the user.
+**OptimizationQueuePopup**: Modal wrapper for the queue interface
+- Provides easy access from main UI
+- Responsive design for different screen sizes
 
-- **Persistence:**
-  - Queue is saved to localStorage after every change.
-  - On load, queue is restored and AI jobs are filtered if needed.
+**OptimizationStatusContext**: React context for status management
+- Manages global optimization state
+- Provides status updates to all components
 
-### C. Logging
-
-- Only logs key events:
-  - When jobs are added (summary: total, AI, grid)
-  - When queue processing starts/ends
-  - Each job as it is processed
-  - Errors
-  - When AI jobs are filtered out
-  - Queue state after every mutation
+**useOptimizationStatus**: Hook for accessing optimization status
+- Subscribes to status updates
+- Provides status data to components
 
 ---
 
-## 4. Troubleshooting Checklist
+## 3. Enhanced UI Features (Recently Implemented)
 
-If queue processing fails or behaves unexpectedly, check the following:
+### A. Model Status Table
 
-1. **Is the queue state always updated via the global store/context?**
-2. **Are AI jobs being filtered out immediately when AI is disabled?**
-3. **Is the local `remainingItems` array used for processing, not the global queue reference?**
-4. **Are jobs being removed from the queue after processing?**
-5. **Is the queue persisted to and restored from localStorage?**
-6. **Are logs showing the correct queue state after each mutation?**
-7. **Is the AI failure threshold logic working and disabling AI as expected?**
+**Comprehensive Display**
+- Shows all model/method combinations with their current status
+- Displays job progress, priority, and completion status
+- Provides clear visual hierarchy and organization
+
+**Visual Improvements**
+- **Row Striping**: Alternating row colors for better readability
+- **Status Icons**: Visual icons for different job statuses (pending, running, completed, failed)
+- **Progress Bars**: Individual progress bars for each model/method combination
+- **Column Distribution**: Evenly distributed columns with proper spacing
+- **Status Alignment**: Status icon and text aligned on single line using flex containers
+
+**Table Structure**
+```typescript
+interface JobStatusRow {
+  modelId: string;
+  method: 'grid' | 'ai';
+  status: 'pending' | 'running' | 'completed' | 'failed';
+  progress: number;
+  priority: 'high' | 'medium' | 'low' | 'normal';
+  startTime?: string;
+  endTime?: string;
+  error?: string;
+}
+```
+
+### B. Optimization Queue Interface
+
+**Summary Statistics**
+- Overview cards showing active, completed, failed, and total jobs
+- Real-time counters that update automatically
+- Visual indicators for queue health
+
+**Tabbed Interface**
+- Separate tabs for active, completed, and failed optimizations
+- Easy navigation between different job states
+- Filtered views for better organization
+
+**Real-time Updates**
+- Automatic refresh of job status without manual intervention
+- WebSocket-like experience with polling
+- Immediate UI updates when jobs change state
+
+### C. Action Controls
+
+**Individual Controls**
+- Pause, resume, and cancel individual optimizations
+- Context-sensitive actions based on job status
+- Confirmation dialogs for destructive actions
+
+**Bulk Actions**
+- Clear completed jobs to free up resources
+- Reset all optimizations for fresh start
+- Batch operations for efficiency
+
+**Progress Tracking**
+- Overall progress bar showing queue completion
+- Individual job progress indicators
+- Time estimates for remaining work
 
 ---
 
-## Summary Table
+## 4. Job Lifecycle Management
 
-| Event                        | Queue Mutation         | AI Jobs Filtered? | Logging         | Persistence |
-|------------------------------|-----------------------|-------------------|-----------------|-------------|
-| Add jobs (data/settings)     | Add, dedupe           | Yes (if disabled) | Summary         | Yes         |
-| Process jobs                 | Remove after process  | N/A               | Per job, summary| Yes         |
-| Disable AI                   | Remove all AI jobs    | Yes               | Summary         | Yes         |
-| AI failure threshold reached | Remove all AI jobs, disable AI | Yes      | Summary, toast   | Yes         |
-| App load                     | Restore from storage  | Yes (if disabled) | N/A             | Yes         |
+### A. Job Creation
+1. **Trigger**: Optimization is triggered by data changes or user actions
+2. **Validation**: System validates job parameters and requirements
+3. **Queuing**: Job is added to SQLite database with 'pending' status
+4. **Notification**: User is notified of job creation
+
+### B. Job Processing
+1. **Worker Pickup**: Background worker selects next available job
+2. **Status Update**: Job status changes to 'running'
+3. **Processing**: Model optimization runs with progress updates
+4. **Completion**: Job is marked as 'completed' or 'failed'
+
+### C. Job Cleanup
+1. **Result Storage**: Optimization results are stored in database
+2. **State Update**: UI state is updated with new results
+3. **Cleanup**: Completed jobs can be cleared from queue
+4. **Notification**: User is notified of job completion
 
 ---
 
-**If you ever need to restore or debug this logic, reference this guide and ensure:**
-- All queue mutations use the global state.
-- AI jobs are filtered out immediately when AI is disabled.
-- The local array is used for processing, not the global queue reference.
-- Logging is concise and focused on key events.
-- Persistence is robust and always reflects the latest queue state. 
+## 5. Database Schema
+
+### A. Jobs Table
+```sql
+CREATE TABLE jobs (
+  id INTEGER PRIMARY KEY,
+  filePath TEXT NOT NULL,
+  sku TEXT NOT NULL,
+  modelId TEXT NOT NULL,
+  method TEXT NOT NULL,
+  status TEXT NOT NULL,
+  priority INTEGER DEFAULT 0,
+  batchId TEXT,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  startedAt DATETIME,
+  completedAt DATETIME,
+  error TEXT,
+  result TEXT
+);
+```
+
+### B. Optimizations Table
+```sql
+CREATE TABLE optimizations (
+  id INTEGER PRIMARY KEY,
+  batchId TEXT UNIQUE NOT NULL,
+  filePath TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL,
+  createdAt DATETIME DEFAULT CURRENT_TIMESTAMP,
+  completedAt DATETIME
+);
+```
+
+### C. Results Table
+```sql
+CREATE TABLE results (
+  id INTEGER PRIMARY KEY,
+  jobId INTEGER,
+  modelId TEXT NOT NULL,
+  method TEXT NOT NULL,
+  parameters TEXT,
+  metrics TEXT,
+  predictions TEXT,
+  FOREIGN KEY (jobId) REFERENCES jobs(id)
+);
+```
+
+---
+
+## 6. Integration Points
+
+### A. ForecastEngine Integration
+- Triggers optimization when data changes
+- Displays optimization status and progress
+- Provides access to optimization controls
+
+### B. ModelParameterPanel Integration
+- Shows model eligibility and status
+- Displays optimization results
+- Provides parameter adjustment controls
+
+### C. MainLayout Integration
+- Provides queue access via floating button
+- Shows overall optimization status
+- Manages optimization state globally
+
+### D. OptimizationStatusContext Integration
+- Manages global optimization state
+- Provides status updates to all components
+- Handles optimization lifecycle events
+
+---
+
+## 7. Error Handling & Recovery
+
+### A. Failed Jobs
+- Jobs that fail are marked with error details
+- Error messages are displayed in the UI
+- Failed jobs can be retried or cancelled
+
+### B. Retry Logic
+- Automatic retry for transient failures
+- Configurable retry limits and intervals
+- Manual retry options for failed jobs
+
+### C. User Notifications
+- Toast notifications for job status changes
+- In-app notifications for important events
+- Email notifications for long-running jobs
+
+### D. Error Recovery
+- Manual reset capabilities for stuck jobs
+- Queue cleanup for corrupted jobs
+- System recovery after server restarts
+
+---
+
+## 8. Performance Considerations
+
+### A. Batch Processing
+- Multiple jobs processed efficiently
+- Batch operations reduce database load
+- Parallel processing where possible
+
+### B. Status Polling
+- Optimized polling intervals to reduce server load
+- Adaptive polling based on queue activity
+- Efficient status updates to minimize bandwidth
+
+### C. Memory Management
+- Completed jobs can be cleared to free resources
+- Result caching for frequently accessed data
+- Automatic cleanup of old job data
+
+### D. Concurrent Processing
+- Worker can handle multiple jobs simultaneously
+- Queue prioritization for important jobs
+- Resource allocation based on job complexity
+
+---
+
+## 9. "Gotchas" & Historical Context
+
+- **Job Persistence**: Jobs are stored in SQLite, so they persist across server restarts. This ensures no work is lost.
+- **Status Synchronization**: The frontend polls for status updates. Ensure polling intervals are appropriate for your use case.
+- **Batch Management**: Jobs are grouped by batch ID for efficient processing. Use batch operations when possible.
+- **Priority Handling**: Jobs have priority levels that affect processing order. High priority jobs are processed first.
+- **Error Recovery**: Failed jobs can be retried or cancelled. Always check error messages for debugging.
+- **Queue Cleanup**: Regularly clear completed jobs to prevent queue bloat and improve performance.
+
+---
+
+## 10. Future Enhancements
+
+### A. Planned Features
+- **WebSocket Support**: Real-time updates without polling
+- **Advanced Scheduling**: Time-based job scheduling
+- **Resource Monitoring**: CPU and memory usage tracking
+- **Job Dependencies**: Complex job workflows with dependencies
+
+### B. Performance Improvements
+- **Distributed Processing**: Multiple worker processes
+- **Job Queuing**: Advanced queuing algorithms
+- **Caching**: Result caching for repeated optimizations
+- **Compression**: Data compression for large results
+
+### C. User Experience
+- **Job Templates**: Save and reuse job configurations
+- **Progress Estimation**: Better time estimates for jobs
+- **Notification Preferences**: Customizable notification settings
+- **Mobile Support**: Responsive design for mobile devices
+
+---
+
+## 5. UI/UX: Optimization Queue
+- **Merged Jobs:** When a duplicate optimization is detected, the new job is marked as 'Merged' instead of 'Skipped'.
+- **Banner:** An orange banner at the top of the queue informs users how many jobs were merged and why, referencing the 'Merged' tab for details.
+- **Summary Cards & Tabs:** The queue UI uses the terminology 'Merged' everywhere (cards, tabs, batch summaries), with the Merge icon and orange color for consistency.
+- **Batch-Level Progress:** The batch progress summary row now shows 'Merged' (with icon) instead of 'Skipped'.
+- **Tooltips & Info:** Tooltips and a 'Learn more' button provide user-friendly explanations of what 'Merged' means, reducing confusion about data freshness and job deduplication.
+- **No More 'Skipped':** The term 'Skipped' has been fully removed from the UI and documentation in favor of 'Merged'.
+
+## 6. User Experience
+- Users are clearly informed when jobs are merged, why it happens, and that the latest data will always be used.
+- The UI is consistent, modern, and avoids confusion about job status or data freshness.
+
+**For related documentation, see:**
+- `Forecast Methods & Parameter Persisten.md` - Parameter persistence and method selection
+- `Performance & Scalability Strategy.md` - Backend architecture overview
+- `UI State Management & Data Flow.md` - Frontend state management patterns 
+---
+
+## 5. UI/UX: Optimization Queue
+- **Merged Jobs:** When a duplicate optimization is detected, the new job is marked as 'Merged' instead of 'Skipped'.
+- **Banner:** An orange banner at the top of the queue informs users how many jobs were merged and why, referencing the 'Merged' tab for details.
+- **Summary Cards & Tabs:** The queue UI uses the terminology 'Merged' everywhere (cards, tabs, batch summaries), with the Merge icon and orange color for consistency.
+- **Batch-Level Progress:** The batch progress summary row now shows 'Merged' (with icon) instead of 'Skipped'.
+- **Tooltips & Info:** Tooltips and a 'Learn more' button provide user-friendly explanations of what 'Merged' means, reducing confusion about data freshness and job deduplication.
+- **No More 'Skipped':** The term 'Skipped' has been fully removed from the UI and documentation in favor of 'Merged'.
+
+## 6. User Experience
+- Users are clearly informed when jobs are merged, why it happens, and that the latest data will always be used.
+- The UI is consistent, modern, and avoids confusion about job status or data freshness.
+
+**For related documentation, see:**
+- `Forecast Methods & Parameter Persisten.md` - Parameter persistence and method selection
+- `Performance & Scalability Strategy.md` - Backend architecture overview
+- `UI State Management & Data Flow.md` - Frontend state management patterns 

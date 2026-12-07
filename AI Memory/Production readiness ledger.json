@@ -1,0 +1,271 @@
+{
+  "version": 1,
+  "scope": "Forecast Alchemy production-readiness priorities",
+  "allowedStatuses": ["pending", "in_progress", "verified", "blocked"],
+  "releaseStatus": "ready",
+  "items": [
+    {
+      "id": "PRD-001",
+      "priority": 1,
+      "topic": "Commit and review current branch",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "All existing changes are reviewed for accidental deletion, secrets, schema drift, and broken tests.",
+        "The release gate passes from the committed baseline.",
+        "The baseline commit hash is recorded in this ledger."
+      ],
+      "verification": ["npm run test:production-ledger", "npm run test:optimization-release"],
+      "evidence": [
+        "Reviewed 105-file baseline for accidental deletions, credentials, schema drift, and release regressions.",
+        "npm run test:optimization-release",
+        "npm run test:production-ledger",
+        "npm run test:multi-division-import",
+        "npm run test:product-lifecycle-integration",
+        "npm run test:dependency-audit"
+      ],
+      "commits": ["801335a"]
+    },
+    {
+      "id": "PRD-002",
+      "priority": 2,
+      "topic": "Autosaved override-reason dialog",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "No production UI uses window.prompt for override reasons.",
+        "Manual override reasons are edited in an accessible dialog.",
+        "Draft reasons autosave with visible saving, saved, and error states.",
+        "Selections preserve user, timestamp, and reason."
+      ],
+      "verification": ["npm run test:override-dialog", "npm run build"],
+      "evidence": [
+        "Accessible autosaved override dialog replaces all production window.prompt calls.",
+        "npm run test:override-dialog",
+        "npm run test:model-selections",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["dabdacf"]
+    },
+    {
+      "id": "PRD-003",
+      "priority": 3,
+      "topic": "Retire legacy organization and dataset lineage",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "Migration validation proves sales zones, assignments, sources, versions, cycles, jobs, forecasts, and finalizations are complete.",
+        "Runtime code no longer reads or writes clusters, cluster_id, sop_cycle_datasets, parent_dataset_id, or obsolete lineage columns.",
+        "An additive retirement migration removes legacy structures safely.",
+        "Fresh schema and upgraded schema converge."
+      ],
+      "verification": ["npm run test:legacy-retirement", "npm run test:organization-workflow"],
+      "evidence": [
+        "Transactional migration preserved and scoped 35 dataset versions, 154 jobs, and 995 forecasts before dropping legacy structures.",
+        "Fresh and upgraded PostgreSQL schemas converge on the same legacy-free shape.",
+        "npm run test:legacy-retirement",
+        "npm run test:organization-workflow",
+        "npm run test:multi-division-import",
+        "npm run test:product-lifecycle-integration",
+        "npm run test:optimization-release",
+        "npm run build"
+      ],
+      "commits": ["a6cbcd6"]
+    },
+    {
+      "id": "PRD-004",
+      "priority": 4,
+      "topic": "Browser end-to-end forecast workflow",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "A browser test covers upload, cleaning approval, optimization, model selection, and zone finalization.",
+        "The test uses an isolated tenant fixture and cleans up after itself.",
+        "Screenshots, traces, and videos are retained on failure.",
+        "The test runs headlessly in CI."
+      ],
+      "verification": ["npm run test:e2e"],
+      "evidence": [
+        "Chromium test performs CSV upload, cycle creation, cleaning approval, optimization, persisted model selection, review, and independent zone finalization.",
+        "Fixture creates a dedicated tenant/session and explicitly removes all company- and user-scoped rows after each run.",
+        "Playwright retains screenshots, traces, and videos on failure and runs headlessly by default.",
+        "npm run test:e2e",
+        "npm run test:model-selections",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["0336c7c"]
+    },
+    {
+      "id": "PRD-005",
+      "priority": 5,
+      "topic": "Pull-request release gate",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "Every pull request runs ledger validation, migrations, unit/integration tests, E2E tests, lint, and production build.",
+        "PostgreSQL and required services are reproducible in CI.",
+        "Failed gates block merge.",
+        "Workflow concurrency cancels superseded runs."
+      ],
+      "verification": ["npm run test:ci-config"],
+      "evidence": [
+        "GitHub Actions pull-request workflow provisions PostgreSQL 16, initializes ordered migrations, and starts API, worker, and Vite services.",
+        "The gate executes ledger, migration, organization, lifecycle, model, optimization, security, selection, override, browser, lint, and production-build checks.",
+        "Workflow concurrency cancels superseded runs and uploads Playwright/service artifacts on failure.",
+        "npm run test:ci-config",
+        "npm run test:ci-release"
+      ],
+      "commits": ["a71cc70"]
+    },
+    {
+      "id": "PRD-006",
+      "priority": 6,
+      "topic": "Operational monitoring and alerts",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "Metrics expose queue depth, status counts, runtime, memory, worker concurrency, and stale leases.",
+        "Health endpoints distinguish liveness from readiness.",
+        "Alert rules cover failed-job rate, queue age, stale leases, memory pressure, and unavailable workers.",
+        "Metrics and alerts have executable tests."
+      ],
+      "verification": ["npm run test:monitoring"],
+      "evidence": [
+        "Prometheus metrics expose queue status/depth, oldest pending age, failure ratio, average/p95/running runtime, stale leases, worker count/concurrency/activity/memory, API memory, and readiness.",
+        "Workers publish durable heartbeats with process identity, active job, concurrency, and memory data.",
+        "Liveness and readiness endpoints are separate; readiness requires PostgreSQL and worker capacity whenever work is queued.",
+        "Prometheus alert rules cover failures, queue age, stale leases, memory pressure, and unavailable workers.",
+        "npm run test:monitoring",
+        "npm run test:optimization-integration",
+        "npm run test:optimization-security",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["5929869"]
+    },
+    {
+      "id": "PRD-007",
+      "priority": 7,
+      "topic": "Large-company benchmark and synthetic CSV",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "A deterministic generator derives shape and fields from CSV example 1.csv.",
+        "Generated fixtures support thousands of SKUs, multiple divisions/zones, long histories, lifecycle, and external features.",
+        "Benchmarks cover import, queue creation, multiple workers, and seasonal models.",
+        "Results include throughput, p50/p95 runtime, peak memory, failures, and reproducible parameters."
+      ],
+      "verification": ["npm run benchmark:generate", "npm run benchmark:large-company"],
+      "evidence": [
+        "Deterministic generator preserves the attached CSV byte-for-byte as its source fixture and produces 2,000 SKUs across 4 divisions, 5 sales zones, 120 months, lifecycle states, and 240,000 dated external-feature rows.",
+        "Four-worker benchmark normalized 240,000 observations and executed 6,000 seasonal-model tasks with zero failures; the recorded run measured 52,766 tasks/second, 0.019 ms p50, 0.075 ms p95, and 265,265,152 bytes peak RSS.",
+        "Generated benchmark data and results are local ignored artifacts; source shape, seed, parameters, checksums, generator, and executable validation are versioned.",
+        "npm run benchmark:generate",
+        "npm run benchmark:large-company",
+        "npm run test:ci-config",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["55943d2"]
+    },
+    {
+      "id": "PRD-008",
+      "priority": 8,
+      "topic": "Model diagnostics UI",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "Review UI displays residuals, bias, interval coverage, backtest folds, and baseline comparison.",
+        "Diagnostics come from persisted canonical evaluation snapshots.",
+        "Missing diagnostics degrade clearly rather than fabricating values.",
+        "API and UI behavior are covered by tests."
+      ],
+      "verification": ["npm run test:model-diagnostics", "npm run build"],
+      "evidence": [
+        "The worker persists final holdout folds, actuals, predictions, residuals, bias, interval calibration, metrics, and provenance inside the canonical evaluation snapshot.",
+        "The authenticated best-results API exposes diagnostics from that snapshot and compares each model with the best comparable persisted baseline.",
+        "Review & Tune now renders residuals, bias, interval coverage, fold metrics, and baseline comparison; legacy results show an explicit unavailable state.",
+        "npm run test:model-diagnostics",
+        "npm run test:optimization",
+        "npm run test:optimization-integration",
+        "npm run test:ci-config",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["52c2287"]
+    },
+    {
+      "id": "PRD-009",
+      "priority": 9,
+      "topic": "External-feature support",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "Promotions, prices, holidays, stockouts, and generic future features have an authenticated tenant-scoped data contract.",
+        "Feature values carry availability timestamps and are excluded when unavailable at a forecast origin.",
+        "Training and inference use identical feature schemas.",
+        "Backtests prove no future-information leakage."
+      ],
+      "verification": ["npm run test:external-features"],
+      "evidence": [
+        "Tenant-scoped feature definitions and temporally versioned values support promotion, price, holiday, stockout, and generic feature roles.",
+        "Authenticated import and as-of read APIs derive ownership from the session and reject cross-company dataset-source IDs.",
+        "Every backtest fold filters values by availability at its forecast origin; the executable test proves a future-known stockout is excluded while a planned promotion remains available.",
+        "Model fit and predict receive the same ordered feature schema and availability-aware feature context; statistical models ignore it safely and future ML adapters can consume it.",
+        "Canonical evaluation diagnostics persist feature schema, cutoff, availability counts, and snapshot hashes.",
+        "npm run test:external-features",
+        "npm run test:optimization",
+        "npm run test:optimization-integration",
+        "npm run test:legacy-retirement",
+        "npm run init:db",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["c361c60"]
+    },
+    {
+      "id": "PRD-010",
+      "priority": 10,
+      "topic": "Production ML artifact storage",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "Model artifacts use a storage abstraction with local and object-storage implementations.",
+        "Database snapshots store immutable artifact references, checksums, size, format, and lineage rather than artifact payloads.",
+        "Artifact writes are atomic and tenant scoped.",
+        "Retention, missing-artifact, and checksum-failure behavior are tested."
+      ],
+      "verification": ["npm run test:artifact-storage"],
+      "evidence": [
+        "ArtifactStorage provides tenant-scoped local and S3-compatible implementations selected through production environment configuration.",
+        "Local writes use a private temporary file and atomic rename; content-addressed keys make repeated writes immutable and idempotent.",
+        "Evaluation snapshots store only storage driver, tenant-scoped key, SHA-256 checksum, size, format, lineage, and timestamp; model state is no longer inline.",
+        "Reads verify both size and checksum and distinguish missing artifacts from corrupted artifacts.",
+        "Executable retention tests prune older references while preserving the configured newest artifacts.",
+        "npm run test:artifact-storage",
+        "npm run test:optimization-integration",
+        "npm run test:ci-config",
+        "npm run lint -- --quiet",
+        "npm run build"
+      ],
+      "commits": ["a8ad429"]
+    },
+    {
+      "id": "PRD-011",
+      "priority": 11,
+      "topic": "Frontend code splitting and bundle budget",
+      "status": "verified",
+      "acceptanceCriteria": [
+        "Major routes and heavy forecasting surfaces load lazily.",
+        "Vendor chunks are deterministic and cacheable.",
+        "Initial JavaScript meets an enforced bundle budget.",
+        "Loading and error states are covered by browser tests."
+      ],
+      "verification": ["npm run test:bundle-budget", "npm run build"],
+      "evidence": [
+        "Public, authentication, organization setup, application shell, and forecast routes are loaded through React.lazy with explicit loading and recoverable error states.",
+        "Heavy forecast and setup surfaces are absent from the initial module graph and remain independently cacheable dynamic chunks.",
+        "Stable React, Radix, MUI, motion, and date vendor chunk rules improve long-term caching without forcing chart code into the entry graph.",
+        "The production build reduced initial JavaScript from approximately 3.6 MB to 648,912 bytes across three chunks, below the enforced 850,000-byte budget.",
+        "Chromium tests verify delayed route loading, failed-chunk recovery, and the full upload-to-finalization workflow after code splitting.",
+        "npm run test:bundle-budget",
+        "npm run test:e2e",
+        "npm run test:ci-config",
+        "npm run lint -- --quiet"
+      ],
+      "commits": ["2b987aa"]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+groups:
+  - name: forecast-alchemy
+    rules:
+      - alert: ForecastOptimizationFailureRateHigh
+        expr: forecast_jobs_failed_ratio_1h > 0.10
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Optimization failure rate exceeds 10%
+
+      - alert: ForecastQueueOldestJobTooOld
+        expr: forecast_queue_oldest_pending_seconds > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Oldest pending optimization has waited over 15 minutes
+
+      - alert: ForecastWorkerLeaseStale
+        expr: forecast_stale_leases > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: One or more optimization job leases are stale
+
+      - alert: ForecastWorkerMemoryPressure
+        expr: forecast_worker_memory_rss_bytes > 1610612736
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Optimization worker memory exceeds 1.5 GiB
+
+      - alert: ForecastWorkersUnavailable
+        expr: forecast_worker_count{state="fresh"} < 1 and forecast_queue_depth{status="pending"} > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Pending optimization work has no available worker

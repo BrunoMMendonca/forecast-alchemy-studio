@@ -77,10 +77,10 @@ export const ReasoningDisplay: React.FC<ReasoningDisplayProps> = ({
                 {getMethodIcon(method)}
                 <span className="font-medium">Method:</span>
                 <span className="capitalize">{getMethodLabel(method)}</span>
-                {expectedAccuracy && (
+                {expectedAccuracy !== undefined && (
                   <>
                     <span className="text-slate-400">•</span>
-                    <span>Expected: {expectedAccuracy.toFixed(1)}% accuracy</span>
+                    <span>Expected: {expectedAccuracy.toFixed(1)}%</span>
                   </>
                 )}
               </div>
@@ -107,9 +107,9 @@ export const ReasoningDisplay: React.FC<ReasoningDisplayProps> = ({
           <Badge variant="outline" className={getConfidenceColor(confidence)}>
             {confidence.toFixed(1)}% confidence
           </Badge>
-          {expectedAccuracy && (
+          {expectedAccuracy !== undefined && (
             <Badge variant="secondary">
-              {expectedAccuracy.toFixed(1)}% expected accuracy
+              {expectedAccuracy.toFixed(1)}% expected
             </Badge>
           )}
         </CardDescription>

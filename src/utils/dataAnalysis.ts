@@ -72,11 +72,13 @@ export function analyzeTrend(sales: number[], dates: Date[]): TrendResult {
   // Calculate simple moving average
   const windowSize = Math.min(6, Math.floor(sales.length / 4));
   const trendLine = sales.map((sale, i) => {
+    const dateObj = dates[i];
+    const dateStr = dateObj && !isNaN(dateObj.getTime()) ? dateObj.toISOString() : '';
     const start = Math.max(0, i - windowSize + 1);
     const window = sales.slice(start, i + 1);
     const trend = window.reduce((a, b) => a + b, 0) / window.length;
     return {
-      date: dates[i]?.toISOString() ?? '',
+      date: dateStr,
       actual: sale,
       trend
     };
@@ -121,8 +123,10 @@ export function calculateVolatility(sales: number[], dates?: Date[]): Volatility
     const mean = window.reduce((a, b) => a + b, 0) / window.length;
     const variance = window.reduce((sum, ret) => 
       sum + Math.pow(ret - mean, 2), 0) / window.length;
+    const dateObj = dates && dates[i + 1];
+    const dateStr = dateObj && !isNaN(dateObj.getTime()) ? dateObj.toISOString() : '';
     return {
-      date: dates && dates[i + 1] ? dates[i + 1].toISOString() : '',
+      date: dateStr,
       volatility: Math.sqrt(variance)
     };
   });
@@ -156,24 +160,29 @@ export function calculateVolatility(sales: number[], dates?: Date[]): Volatility
 /**
  * Finds correlations between SKUs
  */
-export function findCorrelations(data: any[], selectedSKU: string): CorrelationResult[] {
-  const skus = Array.from(new Set(data.map(d => d['Material Code'])));
+export function findCorrelations(data: any[], selectedSKU: string, columnMapping?: Record<string, string>): CorrelationResult[] {
+  // Use column mapping if available, otherwise fallback to hardcoded names
+  const skuColumn = columnMapping?.['Material Code'] || 'Material Code';
+  const dateColumn = columnMapping?.['Date'] || 'Date';
+  const salesColumn = columnMapping?.['Sales'] || 'Sales';
+  
+  const skus = Array.from(new Set(data.map(d => d[skuColumn])));
   const correlations: CorrelationResult[] = [];
 
   // Get sales data for selected SKU
   const selectedSales = data
-    .filter(d => d['Material Code'] === selectedSKU)
-    .sort((a, b) => new Date(a['Date']).getTime() - new Date(b['Date']).getTime())
-    .map(d => d['Sales']);
+    .filter(d => d[skuColumn] === selectedSKU)
+    .sort((a, b) => new Date(a[dateColumn]).getTime() - new Date(b[dateColumn]).getTime())
+    .map(d => d[salesColumn]);
 
   // Calculate correlation with other SKUs
   skus.forEach(sku => {
     if (sku === selectedSKU) return;
 
     const otherSales = data
-      .filter(d => d['Material Code'] === sku)
-      .sort((a, b) => new Date(a['Date']).getTime() - new Date(b['Date']).getTime())
-      .map(d => d['Sales']);
+      .filter(d => d[skuColumn] === sku)
+      .sort((a, b) => new Date(a[dateColumn]).getTime() - new Date(b[dateColumn]).getTime())
+      .map(d => d[salesColumn]);
 
     // Ensure both arrays have the same length
     const minLength = Math.min(selectedSales.length, otherSales.length);

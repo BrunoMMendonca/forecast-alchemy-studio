@@ -1,88 +1,117 @@
-import { useState, useCallback, useMemo, useEffect } from 'react';
-import { ModelConfig } from '@/types/forecast';
-import { SalesData } from '@/pages/Index';
-import { hasOptimizableParameters } from '@/utils/modelConfig';
-import { generateDataHash, getBestAvailableMethod, getParameterValue } from '@/utils/cacheUtils';
-import { useOptimizationCache } from '@/hooks/useOptimizationCache';
+import { useState, useCallback, useMemo } from 'react';
+import { ModelConfig, SalesData } from '@/types/forecast';
+import { useToast } from '@/hooks/use-toast';
+
+interface OptimizationData {
+  confidence?: number;
+  expectedAccuracy?: number;
+  reasoning?: any;
+  factors?: any;
+  method?: string;
+}
 
 export const useParameterControlLogic = (
   model: ModelConfig,
   selectedSKU: string,
-  data: SalesData[]
+  data: SalesData[],
+  onParameterUpdate?: (parameter: string, value: number) => void
 ) => {
+  const { toast } = useToast();
   const [isReasoningExpanded, setIsReasoningExpanded] = useState(false);
-  const { cache, cacheVersion } = useOptimizationCache();
+  const [localSelectedMethod, setLocalSelectedMethod] = useState<'ai' | 'grid' | 'manual' | undefined>(
+    'grid'
+  );
 
-  const currentDataHash = useMemo(() => {
-    const skuData = data.filter(d => d.sku === selectedSKU);
-    return generateDataHash(skuData);
-  }, [data, selectedSKU]);
+  // Determine if the model can be optimized
+  const canOptimize = useMemo(() => {
+    return model.parameters && Object.keys(model.parameters).length > 0;
+  }, [model.parameters]);
 
-  const cacheEntry = useMemo(() => {
-    return cache[selectedSKU]?.[model.id];
-  }, [cache, selectedSKU, model.id, cacheVersion]);
+  // Check if we're in manual mode
+  const isManual = useMemo(() => {
+    return !model.optimizationMethod || model.optimizationMethod === 'manual';
+  }, [model.optimizationMethod]);
 
-  const userSelectedMethod = useMemo(() => {
-    return cacheEntry?.selected;
-  }, [cacheEntry, cacheVersion]);
+  // Check if the model has parameters
+  const hasParameters = useMemo(() => {
+    return model.parameters && Object.keys(model.parameters).length > 0;
+  }, [model.parameters]);
 
-  const effectiveSelectedMethod = useMemo(() => {
-    if (userSelectedMethod) {
-      return userSelectedMethod;
+  // Check if we have optimization results
+  const hasOptimizationResults = useMemo(() => {
+    return !!(model.gridParameters || model.optimizationConfidence || model.optimizationReasoning);
+  }, [model.gridParameters, model.optimizationConfidence, model.optimizationReasoning]);
+
+  // Get the current parameter value from the correct set
+  const getParameterValue = useCallback((parameter: string): number | undefined => {
+    if (localSelectedMethod === 'ai' && model.aiParameters && model.aiParameters[parameter] !== undefined) {
+      return model.aiParameters[parameter];
     }
-    return getBestAvailableMethod(selectedSKU, model.id, currentDataHash, cache);
-  }, [userSelectedMethod, selectedSKU, model.id, getBestAvailableMethod, currentDataHash, cache, cacheVersion]);
-
-  const [localSelectedMethod, setLocalSelectedMethod] = useState<'ai' | 'grid' | 'manual' | undefined>(effectiveSelectedMethod);
-
-  // Update local state when cache or SKU changes
-  useEffect(() => {
-    console.log(`🔄 ParameterControl: Updating local state for SKU ${selectedSKU}, model ${model.id}`);
-    console.log(`   Cache entry:`, cacheEntry);
-    console.log(`   User selected method:`, userSelectedMethod);
-    console.log(`   Effective method:`, effectiveSelectedMethod);
-    
-    setLocalSelectedMethod(effectiveSelectedMethod);
-  }, [effectiveSelectedMethod, selectedSKU, model.id, cacheVersion, cacheEntry, userSelectedMethod]);
-
-  const optimizationData = useMemo(() => {
-    if (!cacheEntry) return null;
-    
-    if (localSelectedMethod === 'manual') {
-      // When in manual mode, use the manual cache entry if available
-      return cacheEntry.manual || null;
+    if (localSelectedMethod === 'grid' && model.gridParameters && model.gridParameters[parameter] !== undefined) {
+      return model.gridParameters[parameter];
     }
-    
-    if (localSelectedMethod === 'ai' && cacheEntry.ai) {
-      return cacheEntry.ai;
-    } else if (localSelectedMethod === 'grid' && cacheEntry.grid) {
-      return cacheEntry.grid;
+    if (model.manualParameters && model.manualParameters[parameter] !== undefined) {
+      return model.manualParameters[parameter];
     }
-    
-    return cacheEntry.ai || cacheEntry.grid || null;
-  }, [cacheEntry, localSelectedMethod]);
+    return undefined;
+  }, [localSelectedMethod, model.aiParameters, model.gridParameters, model.manualParameters]);
 
-  const isManual = localSelectedMethod === 'manual';
+  // Handle method change and update active parameters
+  const handleMethodChange = useCallback((newMethod: 'ai' | 'grid' | 'manual') => {
+    setLocalSelectedMethod(newMethod);
+    let newParams: Record<string, number> | undefined = undefined;
+    if (newMethod === 'ai' && model.aiParameters) {
+      newParams = model.aiParameters;
+    } else if (newMethod === 'grid' && model.gridParameters) {
+      newParams = model.gridParameters;
+    } else if (newMethod === 'manual' && model.manualParameters) {
+      newParams = model.manualParameters;
+    }
+    // Update the active parameters in the parent state
+    if (newParams && onParameterUpdate) {
+      Object.entries(newParams).forEach(([parameter, value]) => {
+        onParameterUpdate(parameter, value);
+      });
+    }
+  }, [model.aiParameters, model.gridParameters, model.manualParameters, onParameterUpdate]);
 
-  const getParameterValueCallback = useCallback((parameter: string) => {
-    return getParameterValue(parameter, model, isManual);
-  }, [model, isManual]);
+  // Create optimization data object
+  const optimizationData = useMemo((): OptimizationData | null => {
+    if (!hasOptimizationResults) return null;
 
-  const canOptimize = hasOptimizableParameters(model);
-  const hasParameters = model.parameters && Object.keys(model.parameters).length > 0;
-  const hasOptimizationResults = canOptimize && optimizationData && !isManual;
+    return {
+      confidence: model.optimizationConfidence,
+      expectedAccuracy: model.expectedAccuracy,
+      reasoning: model.optimizationReasoning,
+      factors: model.optimizationFactors,
+      method: model.optimizationMethod
+    };
+  }, [
+    hasOptimizationResults,
+    model.optimizationConfidence,
+    model.expectedAccuracy,
+    model.optimizationReasoning,
+    model.optimizationFactors,
+    model.optimizationMethod
+  ]);
+
+  // Cache version for UI updates
+  const cacheVersion = useMemo(() => {
+    return Date.now();
+  }, [model.parameters, model.gridParameters, model.optimizationMethod]);
 
   return {
     isReasoningExpanded,
     setIsReasoningExpanded,
     localSelectedMethod,
-    setLocalSelectedMethod,
+    setLocalSelectedMethod: handleMethodChange,
     optimizationData,
-    isManual,
-    getParameterValue: getParameterValueCallback,
+    isManual: localSelectedMethod === 'manual',
+    getParameterValue,
     canOptimize,
     hasParameters,
     hasOptimizationResults,
-    cacheVersion
+    cacheVersion,
+    applyOptimizedParameters: undefined // deprecated
   };
-};
+}; 

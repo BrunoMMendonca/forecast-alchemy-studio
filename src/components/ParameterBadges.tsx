@@ -1,14 +1,18 @@
-
 import React from 'react';
 import { Badge } from '@/components/ui/badge';
-import { Bot, Grid3X3, User } from 'lucide-react';
+import { Bot, Grid3X3, User, Star } from 'lucide-react';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
 interface ParameterBadgesProps {
   canOptimize: boolean;
   aiForecastModelOptimizationEnabled: boolean;
-  localSelectedMethod: 'ai' | 'grid' | 'manual' | undefined;
+  localSelectedMethod: string;
   cacheVersion: number;
-  onMethodChange: (method: 'ai' | 'grid' | 'manual') => void;
+  onMethodChange: (method: 'manual' | 'ai' | 'grid') => void;
+  hasGridParameters: boolean;
+  bestMethod?: string;
+  winnerMethod?: string;
+  isWinner?: boolean;
 }
 
 export const ParameterBadges: React.FC<ParameterBadgesProps> = ({
@@ -17,6 +21,10 @@ export const ParameterBadges: React.FC<ParameterBadgesProps> = ({
   localSelectedMethod,
   cacheVersion,
   onMethodChange,
+  hasGridParameters,
+  bestMethod,
+  winnerMethod,
+  isWinner,
 }) => {
   if (!canOptimize) {
     return (
@@ -30,9 +38,23 @@ export const ParameterBadges: React.FC<ParameterBadgesProps> = ({
   const isGrid = localSelectedMethod === 'grid';
   const isManual = localSelectedMethod === 'manual';
 
+  // Helper to render star icon for best method and winner
+  const renderStar = (method: string) => {
+    if (isWinner && winnerMethod === method) {
+      // Filled yellow star for overall winner's method
+      return <Star className="inline-block h-4 w-4 text-yellow-400 ml-1" fill="#facc15" />;
+    }
+    if (bestMethod === method) {
+      // Outlined star for best method (not overall winner)
+      return <Star className="inline-block h-4 w-4 text-yellow-400 ml-1" />;
+    }
+    return null;
+  };
+
   return (
+    <TooltipProvider>
     <div className="flex items-center gap-2">
-      {/* AI Badge - Only show when Grok API is enabled */}
+      {/* AI Badge - kept for legacy optimization result display */}
       {aiForecastModelOptimizationEnabled && (
         <Badge 
           key={`ai-${localSelectedMethod}-${cacheVersion}`}
@@ -47,10 +69,13 @@ export const ParameterBadges: React.FC<ParameterBadgesProps> = ({
         >
           <Bot className="h-3 w-3 mr-1" />
           AI
+          {renderStar('ai')}
         </Badge>
       )}
 
       {/* Grid Badge - Always show */}
+        <Tooltip>
+          <TooltipTrigger asChild>
       <Badge 
         key={`grid-${localSelectedMethod}-${cacheVersion}`}
         variant={isGrid ? "default" : "outline"} 
@@ -64,7 +89,16 @@ export const ParameterBadges: React.FC<ParameterBadgesProps> = ({
       >
         <Grid3X3 className="h-3 w-3 mr-1" />
         Grid
+        {renderStar('grid')}
       </Badge>
+          </TooltipTrigger>
+          <TooltipContent>
+            {hasGridParameters 
+              ? "Click to apply optimized parameters from grid search" 
+              : "Grid search optimization"
+            }
+          </TooltipContent>
+        </Tooltip>
 
       {/* Manual Badge - Always show */}
       <Badge 
@@ -80,7 +114,9 @@ export const ParameterBadges: React.FC<ParameterBadgesProps> = ({
       >
         <User className="h-3 w-3 mr-1" />
         Manual
+        {renderStar('manual')}
       </Badge>
     </div>
+    </TooltipProvider>
   );
 };

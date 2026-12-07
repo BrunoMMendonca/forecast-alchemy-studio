@@ -5,56 +5,123 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ChevronLeft, ChevronRight, AlertTriangle, TrendingUp, Calendar, Activity, Maximize2 } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { NormalizedSalesData } from '@/pages/Index';
+import { NormalizedSalesData } from '@/types/forecast';
 import { detectSeasonality, analyzeTrend, calculateVolatility, findCorrelations, findDateGaps, calculateCompleteness, countZeroValues, countMissingValues, countDateGaps } from '@/utils/dataAnalysis';
 import { getBlueTone } from '@/utils/colors';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { useSKUStore } from '@/store/skuStore';
 
 interface DataVisualizationProps {
   data: NormalizedSalesData[];
+  processedDataInfo?: { 
+    datasetId?: number; 
+    optimizationId?: string; 
+    uuid?: string;
+    columnRoles?: string[];
+    columns?: string[];
+    aggregatableFields?: Array<{
+      name: string;
+      datasetColumn?: string;
+      fieldType?: string;
+    }>;
+  } | null;
 }
 
-export const DataVisualization: React.FC<DataVisualizationProps> = ({ data }) => {
-  const [selectedSKU, setSelectedSKU] = useState<string>('');
+export const DataVisualization: React.FC<DataVisualizationProps> = ({ data, processedDataInfo }) => {
   const [viewMode, setViewMode] = useState<'overview' | 'details'>('overview');
   const [seasonalityMode, setSeasonalityMode] = useState<'average' | 'full'>('average');
 
   const skus = useMemo(() => {
-    return Array.from(new Set(data.map(d => d['Material Code']))).sort();
-  }, [data]);
+    // Use column mapping if available
+    let skuColumnName = 'Material Code'; // Default fallback
+    
+    if (processedDataInfo?.columnRoles && processedDataInfo?.columns) {
+      const materialCodeIndex = processedDataInfo.columnRoles.indexOf('Material Code');
+      if (materialCodeIndex !== -1) {
+        skuColumnName = processedDataInfo.columns[materialCodeIndex];
+      }
+    }
+    
+    return Array.from(new Set(data.map(d => d[skuColumnName] || d['Material Code']))).sort();
+  }, [data, processedDataInfo]);
 
   const descriptions = useMemo(() => {
     const map: Record<string, string> = {};
+    
+    // Use column mapping if available
+    let skuColumnName = 'Material Code'; // Default fallback
+    let descColumnName = 'Description'; // Default fallback
+    
+    if (processedDataInfo?.columnRoles && processedDataInfo?.columns) {
+      const materialCodeIndex = processedDataInfo.columnRoles.indexOf('Material Code');
+      const descIndex = processedDataInfo.columnRoles.indexOf('Description');
+      if (materialCodeIndex !== -1) {
+        skuColumnName = processedDataInfo.columns[materialCodeIndex];
+      }
+      if (descIndex !== -1) {
+        descColumnName = processedDataInfo.columns[descIndex];
+      }
+    }
+    
     data.forEach(d => {
-      const sku = String(d['Material Code']);
-      if (d.Description && !map[sku]) map[sku] = String(d.Description);
+      const sku = String(d[skuColumnName] || d['Material Code']);
+      const desc = d[descColumnName] || d.Description;
+      if (desc && !map[sku]) map[sku] = String(desc);
     });
     return map;
-  }, [data]);
+  }, [data, processedDataInfo]);
 
-  // Auto-select first SKU when data changes
-  React.useEffect(() => {
-    if (skus.length > 0 && !selectedSKU) {
-      setSelectedSKU(skus[0]);
-    }
-  }, [skus, selectedSKU]);
+  const selectedSKU = useSKUStore(state => state.selectedSKU);
+  const setSelectedSKU = useSKUStore(state => state.setSelectedSKU);
 
   const chartData = useMemo(() => {
     if (!selectedSKU) return [];
     
+    // Use column mapping if available
+    let skuColumnName = 'Material Code'; // Default fallback
+    let dateColumnName = 'Date'; // Default fallback
+    let salesColumnName = 'Sales'; // Default fallback
+    
+    if (processedDataInfo?.columnRoles && processedDataInfo?.columns) {
+      const materialCodeIndex = processedDataInfo.columnRoles.indexOf('Material Code');
+      const dateIndex = processedDataInfo.columnRoles.indexOf('Date');
+      const salesIndex = processedDataInfo.columnRoles.indexOf('Sales');
+      if (materialCodeIndex !== -1) {
+        skuColumnName = processedDataInfo.columns[materialCodeIndex];
+      }
+      if (dateIndex !== -1) {
+        dateColumnName = processedDataInfo.columns[dateIndex];
+      }
+      if (salesIndex !== -1) {
+        salesColumnName = processedDataInfo.columns[salesIndex];
+      }
+    }
+    
     return data
-      .filter(d => d['Material Code'] === selectedSKU)
-      .sort((a, b) => new Date(a['Date']).getTime() - new Date(b['Date']).getTime())
-      .map(d => ({ date: d['Date'], sales: d['Sales'] }));
-  }, [data, selectedSKU]);
+      .filter(d => String(d[skuColumnName] || d['Material Code']) === selectedSKU)
+      .sort((a, b) => new Date(a[dateColumnName] || a['Date']).getTime() - new Date(b[dateColumnName] || b['Date']).getTime())
+      .map(d => ({ 
+        date: d[dateColumnName] || d['Date'], 
+        sales: d[salesColumnName] || d['Sales'] 
+      }));
+  }, [data, selectedSKU, processedDataInfo]);
 
-  // 1. Detect aggregatable fields (exclude fixed fields)
+  // Prefer the organization/dataset contract. Fall back to discovered normalized
+  // row keys for legacy datasets that predate persisted field definitions.
   const aggregatableFields = useMemo(() => {
     if (data.length === 0) return [];
     const exclude = new Set(['Material Code', 'Description', 'Date', 'Sales', 'note']);
-    const fields = Object.keys(data[0]).filter(k => !exclude.has(k));
-    return fields;
-  }, [data]);
+    const configured = (processedDataInfo?.aggregatableFields || [])
+      .map(field => field.name)
+      .filter(name =>
+        name
+        && !exclude.has(name)
+        && data.some(row => row[name] !== undefined && row[name] !== null && String(row[name]).trim())
+      );
+    if (configured.length > 0) return [...new Set(configured)];
+    return [...new Set(data.flatMap(row => Object.keys(row)))]
+      .filter(key => !exclude.has(key));
+  }, [data, processedDataInfo?.aggregatableFields]);
 
   // 2. Add state for selected aggregatable field
   const [selectedAggField, setSelectedAggField] = useState<string>('None');
@@ -112,9 +179,6 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data }) =>
       return { date: row.date, [selectedAggValue]: row[selectedAggValue] || 0 };
     });
   }, [aggregated, selectedAggField, selectedAggValue]);
-
-  // Helper: should we aggregate?
-  const isAggregating = selectedAggField !== 'All portfolio' || selectedAggField === 'All portfolio';
 
   // Compute stats for aggregated data or SKU
   const stats = useMemo(() => {
@@ -407,7 +471,7 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data }) =>
       // Per-SKU: merge actual and volatility
       return (analysis.volatility.volatilityLine || []).map((row, i) => ({
         ...row,
-        actual: sales[i] ?? null
+        actual: sales?.[i] ?? null
       }));
     }
     return [];
@@ -416,14 +480,14 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data }) =>
   const handlePrevSKU = () => {
     const currentIndex = skus.indexOf(selectedSKU);
     if (currentIndex > 0) {
-      setSelectedSKU(skus[currentIndex - 1]);
+      setSelectedSKU(String(skus[currentIndex - 1]));
     }
   };
 
   const handleNextSKU = () => {
     const currentIndex = skus.indexOf(selectedSKU);
     if (currentIndex < skus.length - 1) {
-      setSelectedSKU(skus[currentIndex + 1]);
+      setSelectedSKU(String(skus[currentIndex + 1]));
     }
   };
 
@@ -499,10 +563,11 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data }) =>
               </SelectTrigger>
               <SelectContent>
                 {skus.map(sku => {
-                  const desc = descriptions[sku];
+                  const skuStr = String(sku);
+                  const desc = descriptions[skuStr];
                   return (
-                    <SelectItem key={sku} value={sku}>
-                      {desc ? `${sku} - ${desc}` : sku}
+                    <SelectItem key={skuStr} value={skuStr}>
+                      {desc ? `${skuStr} - ${desc}` : skuStr}
                     </SelectItem>
                   );
                 })}
@@ -544,40 +609,40 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data }) =>
       {viewMode === 'overview' ? (
         <>
           {/* Statistics */}
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-            <div className="bg-blue-50 rounded-lg p-2 text-center max-w-[160px] mx-auto">
-              <div className="text-xs text-blue-600 font-medium">SKUs</div>
-              <div className="text-base font-bold text-blue-800">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
+            <div className="bg-blue-50 rounded-lg p-3 text-center">
+              <div className="text-sm text-blue-600 font-medium">SKUs</div>
+              <div className="text-lg font-bold text-blue-800">
                 {skus.length.toLocaleString()}
               </div>
             </div>
-            <div className="bg-slate-50 rounded-lg p-2 text-center max-w-[160px] mx-auto">
-              <div className="text-xs text-slate-600 font-medium">Records</div>
-              <div className="text-base font-bold text-slate-800">
+            <div className="bg-slate-50 rounded-lg p-3 text-center">
+              <div className="text-sm text-slate-600 font-medium">Records</div>
+              <div className="text-lg font-bold text-slate-800">
                 {stats.records.toLocaleString()}
               </div>
             </div>
-            <div className="bg-blue-50 rounded-lg p-2 text-center max-w-[160px] mx-auto">
-              <div className="text-xs text-blue-600 font-medium">Total Sales</div>
-              <div className="text-base font-bold text-blue-800">
+            <div className="bg-blue-50 rounded-lg p-3 text-center">
+              <div className="text-sm text-blue-600 font-medium">Total Sales</div>
+              <div className="text-lg font-bold text-blue-800">
                 {stats.total.toLocaleString()}
               </div>
             </div>
-            <div className="bg-green-50 rounded-lg p-2 text-center max-w-[160px] mx-auto">
-              <div className="text-xs text-green-600 font-medium">Average</div>
-              <div className="text-base font-bold text-green-800">
+            <div className="bg-green-50 rounded-lg p-3 text-center">
+              <div className="text-sm text-green-600 font-medium">Average</div>
+              <div className="text-lg font-bold text-green-800">
                 {stats.average.toFixed(1)}
               </div>
             </div>
-            <div className="bg-purple-50 rounded-lg p-2 text-center max-w-[160px] mx-auto">
-              <div className="text-xs text-purple-600 font-medium">Maximum</div>
-              <div className="text-base font-bold text-purple-800">
+            <div className="bg-purple-50 rounded-lg p-3 text-center">
+              <div className="text-sm text-purple-600 font-medium">Maximum</div>
+              <div className="text-lg font-bold text-purple-800">
                 {stats.max.toLocaleString()}
               </div>
             </div>
-            <div className="bg-orange-50 rounded-lg p-2 text-center max-w-[160px] mx-auto">
-              <div className="text-xs text-orange-600 font-medium">Minimum</div>
-              <div className="text-base font-bold text-orange-800">
+            <div className="bg-orange-50 rounded-lg p-3 text-center">
+              <div className="text-sm text-orange-600 font-medium">Minimum</div>
+              <div className="text-lg font-bold text-orange-800">
                 {stats.min.toLocaleString()}
               </div>
             </div>
@@ -620,7 +685,7 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data }) =>
                         (dataMin: number) => Math.max(0, dataMin * 0.9),
                         (dataMax: number) => dataMax * 1.1
                       ]}
-                      tickFormatter={value => value.toLocaleString()}
+                      tickFormatter={value => Math.round(value).toLocaleString()}
                     />
                     <Tooltip
                       formatter={(value, name) => {
@@ -1492,5 +1557,4 @@ export const DataVisualization: React.FC<DataVisualizationProps> = ({ data }) =>
     </div>
   );
 };
-
 

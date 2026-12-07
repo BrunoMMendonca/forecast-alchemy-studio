@@ -1,486 +1,648 @@
-import React, { useState, useMemo, useRef } from 'react';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { AlertTriangle, Zap, Clock } from 'lucide-react';
-import { NormalizedSalesData } from '@/pages/Index';
-import { exportCleaningData, parseCleaningCSV, applyImportChanges, ImportPreview } from '@/utils/csvUtils';
-import { ImportPreviewDialog } from '@/components/ImportPreviewDialog';
-import { OutlierChart } from '@/components/OutlierChart';
-import { OutlierStatistics } from '@/components/OutlierStatistics';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
+import { NormalizedSalesData } from '@/types/forecast';
+import type {
+  CleaningDecision,
+  CleaningDecisionType,
+  CleaningDecisionUpdate,
+  CleaningWorkflowState,
+} from '@/types/cleaning';
+import { CleaningWorkbench } from '@/components/CleaningWorkbench';
+import { CleaningSaveState } from '@/components/CleaningInspector';
+import { OutlierDataPoint } from '@/components/OutlierDataTable';
 import { OutlierControls } from '@/components/OutlierControls';
 import { OutlierExportImport } from '@/components/OutlierExportImport';
-import { OutlierDataTable } from '@/components/OutlierDataTable';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { useCycleZoneCleaning } from '@/hooks/useCycleZoneCleaning';
+import { useToast } from '@/hooks/use-toast';
+import { apiJson } from '@/lib/apiClient';
+import { useSKUStore } from '@/store/skuStore';
 
 interface OutlierDetectionProps {
   data: NormalizedSalesData[];
   cleanedData: NormalizedSalesData[];
-  onDataCleaning: (cleanedData: NormalizedSalesData[], changedSKUs?: string[]) => void;
-  onImportDataCleaning?: (importedSKUs: string[]) => void;
+  onDataCleaning: (cleanedData: NormalizedSalesData[], changedSKUs?: string[], datasetId?: number) => void;
+  onImportDataCleaning?: (importedSKUs: string[], datasetId?: number, data?: NormalizedSalesData[]) => void;
   queueSize?: number;
   onFileNameChange?: (fileName: string) => void;
+  canonicalDatasetId?: number;
+  cycleId?: number;
+  salesZoneId?: number;
+  onCleaningStateChange?: (state: CleaningWorkflowState) => void;
 }
 
-interface OutlierDataPoint extends NormalizedSalesData {
-  isOutlier: boolean;
-  zScore: number;
-  index: number;
-  key: string;
-  originalSales: number;
-  note?: string;
-  [key: string]: any; // Add index signature
+interface UndoableDecision {
+  skuCode: string;
+  date: string;
+  decision: CleaningDecisionType;
+  acceptedValue: number | null;
+  note: string;
 }
 
-export const OutlierDetection: React.FC<OutlierDetectionProps> = ({ 
-  data, 
-  cleanedData, 
-  onDataCleaning, 
-  onImportDataCleaning,
-  queueSize = 0,
-  onFileNameChange
+interface FullCleaningResponse {
+  success: true;
+  cleaning: {
+    decisions: CleaningDecision[];
+  };
+}
+
+const dateKey = (value: string) => {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value.slice(0, 10) : date.toISOString().slice(0, 10);
+};
+
+const csvCell = (value: unknown) => (
+  `"${String(value ?? '').replaceAll('"', '""')}"`
+);
+
+const resolvedValue = (decision: CleaningDecision) => {
+  if (decision.decision === 'exclude') {
+    return decision.suggestedValue ?? decision.expectedValue ?? decision.originalValue;
+  }
+  return decision.acceptedValue ?? decision.originalValue;
+};
+
+export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
+  data,
+  onDataCleaning,
+  canonicalDatasetId,
+  cycleId,
+  salesZoneId,
+  onCleaningStateChange,
 }) => {
-  const [selectedSKU, setSelectedSKU] = useState<string>('');
-  const [threshold, setThreshold] = useState([2.5]);
-  const [editingOutliers, setEditingOutliers] = useState<{ [key: string]: { value: number; note: string } }>({});
-  const [showImportDialog, setShowImportDialog] = useState(false);
-  const [importPreviews, setImportPreviews] = useState<ImportPreview[]>([]);
-  const [importErrors, setImportErrors] = useState<string[]>([]);
-  const [importMetadata, setImportMetadata] = useState<{ threshold?: number; exportDate?: string; totalRecords?: number }>({});
-  const [importFileName, setImportFileName] = useState('');
+  const { toast } = useToast();
+  const selectedSKU = useSKUStore(state => state.selectedSKU);
+  const setSelectedSKU = useSKUStore(state => state.setSelectedSKU);
+  const [threshold, setThreshold] = useState<number[]>([3.5]);
   const [highlightedDate, setHighlightedDate] = useState<string>();
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const tableRef = useRef<HTMLDivElement>(null);
-  const [treatZeroAsOutlier, setTreatZeroAsOutlier] = useState(true);
+  const [showModal, setShowModal] = useState(false);
+  const [showBatchConfirmation, setShowBatchConfirmation] = useState(false);
+  const [draftValue, setDraftValue] = useState('');
+  const [draftNote, setDraftNote] = useState('');
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [saveState, setSaveState] = useState<CleaningSaveState>('idle');
+  const [saveError, setSaveError] = useState<string>();
+  const [lastDecision, setLastDecision] = useState<UndoableDecision | null>(null);
+  const draftPointRef = useRef('');
+  const autoSelectedRevisionRef = useRef<number>();
+  const selectionContextRef = useRef('');
+  const onDataCleaningRef = useRef(onDataCleaning);
 
-  const skus = useMemo(() => {
-    return Array.from(new Set(data.map(d => d['Material Code']))).sort();
-  }, [data]);
+  useEffect(() => {
+    onDataCleaningRef.current = onDataCleaning;
+  }, [onDataCleaning]);
+
+  const baseSkus = useMemo(
+    () => Array.from(new Set(data.map(row => String(row['Material Code'])))).filter(Boolean).sort(),
+    [data],
+  );
 
   const descriptions = useMemo(() => {
-    const map: Record<string, string> = {};
-    data.forEach(d => {
-      const sku = String(d['Material Code']);
-      if (d.Description && !map[sku]) map[sku] = String(d.Description);
-    });
-    return map;
-  }, [data]);
-
-  // Use cleanedData if available, otherwise fall back to data
-  const effectiveCleanedData = cleanedData.length > 0 ? cleanedData : data;
-
-  // Reset local state when data changes
-  React.useEffect(() => {
-    setSelectedSKU('');
-    setThreshold([2.5]);
-    setEditingOutliers({});
-    setShowImportDialog(false);
-    setImportPreviews([]);
-    setImportErrors([]);
-    setImportMetadata({});
-    setImportFileName('');
-    setHighlightedDate(undefined);
-  }, [data]);
-
-  // Auto-select first SKU when data changes
-  React.useEffect(() => {
-    if (skus.length > 0 && (!selectedSKU || !skus.includes(selectedSKU))) {
-      setSelectedSKU(skus[0]);
+    const result: Record<string, string> = {};
+    for (const row of data) {
+      const sku = String(row['Material Code']);
+      if (row.Description && !result[sku]) result[sku] = String(row.Description);
     }
-  }, [skus, selectedSKU]);
+    return result;
+  }, [data]);
+
+  useEffect(() => {
+    if (baseSkus.length > 0 && (!selectedSKU || !baseSkus.includes(selectedSKU))) {
+      setSelectedSKU(baseSkus[0]);
+    }
+  }, [baseSkus, selectedSKU, setSelectedSKU]);
+
+  const {
+    cleaning,
+    isLoading,
+    isAnalyzing,
+    isSaving,
+    error,
+    reload,
+    analyze,
+    saveDecisions,
+  } = useCycleZoneCleaning({
+    cycleId,
+    salesZoneId,
+    skuCode: selectedSKU || undefined,
+  });
+
+  const orderedSkus = useMemo(() => {
+    const counts = new Map((cleaning?.skuCounts || []).map(item => [item.skuCode, item.unresolved]));
+    return [...baseSkus].sort((left, right) => (
+      (counts.get(right) || 0) - (counts.get(left) || 0) || left.localeCompare(right)
+    ));
+  }, [baseSkus, cleaning?.skuCounts]);
+
+  useEffect(() => {
+    const revisionId = cleaning?.revision?.id;
+    if (!revisionId || autoSelectedRevisionRef.current === revisionId || !cleaning.counts.unresolved) return;
+    autoSelectedRevisionRef.current = revisionId;
+    const firstUnresolved = orderedSkus.find(sku => (
+      cleaning.skuCounts.find(item => item.skuCode === sku)?.unresolved
+    ));
+    const selectedUnresolved = cleaning.skuCounts.find(item => item.skuCode === selectedSKU)?.unresolved || 0;
+    if (firstUnresolved && selectedUnresolved === 0) setSelectedSKU(firstUnresolved);
+  }, [cleaning, orderedSkus, selectedSKU, setSelectedSKU]);
+
+  useEffect(() => {
+    const configuredThreshold = Number(cleaning?.revision?.analysisConfig?.threshold);
+    if (Number.isFinite(configuredThreshold)) setThreshold([configuredThreshold]);
+  }, [cleaning?.revision?.id, cleaning?.revision?.analysisConfig]);
+
+  useEffect(() => {
+    const decisions = cleaning?.appliedDecisions || [];
+    if (!cleaning?.revision) return;
+    const byPoint = new Map(
+      decisions.map(decision => [`${decision.skuCode}\u0000${decision.date}`, decision])
+    );
+    const acceptedData = data.map(row => {
+      const sku = String(row['Material Code']);
+      const decision = byPoint.get(`${sku}\u0000${dateKey(row.Date)}`);
+      if (!decision) return row;
+      return {
+        ...row,
+        Sales: resolvedValue(decision),
+        note: decision.note || undefined,
+        cleaningDecision: decision.decision,
+        excludedObservation: decision.decision === 'exclude',
+      };
+    });
+    const changedSkus = Array.from(new Set(decisions.map(decision => decision.skuCode)));
+    onDataCleaningRef.current(acceptedData, changedSkus, canonicalDatasetId);
+  }, [canonicalDatasetId, cleaning?.appliedDecisions, cleaning?.revision, data]);
+
+  useEffect(() => {
+    onCleaningStateChange?.({
+      revisionId: cleaning?.revision?.id || null,
+      revisionStatus: cleaning?.revision?.status || null,
+      unresolved: cleaning?.counts.unresolved || 0,
+      exceptions: cleaning?.counts.exceptions || 0,
+      isLoading,
+      isAnalyzing,
+      isSaving,
+      error,
+      canApprove: Boolean(
+        cleaning?.revision?.status === 'draft'
+        && cleaning.counts.unresolved === 0
+        && !isLoading
+        && !isAnalyzing
+        && !isSaving
+        && !error
+      ),
+    });
+  }, [cleaning, error, isAnalyzing, isLoading, isSaving, onCleaningStateChange]);
+
+  const decisionByDate = useMemo(
+    () => new Map((cleaning?.decisions || []).map(decision => [decision.date, decision])),
+    [cleaning?.decisions],
+  );
 
   const outlierData = useMemo((): OutlierDataPoint[] => {
-    if (effectiveCleanedData.length === 0 || !selectedSKU) return [];
-    const skuData = effectiveCleanedData.filter(d => d['Material Code'] === selectedSKU);
-    if (skuData.length < 3) return skuData.map((item, index) => {
-      const originalItem = data.find(d => d['Material Code'] === item['Material Code'] && d['Date'] === item['Date']);
-      const isZero = treatZeroAsOutlier && Number(item.Sales) === 0;
-      return {
-        'Material Code': item['Material Code'],
-        Description: item.Description,
-        Date: item.Date,
-        Sales: item.Sales,
-        isOutlier: isZero,
-        zScore: 0,
-        index,
-        key: `${selectedSKU}_${item['Date']}_${index}`,
-        originalSales: originalItem?.Sales ?? item.Sales,
-        note: typeof item.note === 'string' ? item.note : (item.note !== undefined ? String(item.note) : undefined)
-      };
-    });
-    const sales = skuData.map(d => d.Sales);
-    const mean = sales.reduce((sum, s) => sum + s, 0) / sales.length;
-    const variance = sales.reduce((sum, s) => sum + Math.pow(s - mean, 2), 0) / sales.length;
-    const stdDev = Math.sqrt(variance);
-    return skuData.map((item, index): OutlierDataPoint => {
-      const zScore = stdDev > 0 ? Math.abs((item.Sales - mean) / stdDev) : 0;
-      const isZero = treatZeroAsOutlier && Number(item.Sales) === 0;
-      const isOutlier = isZero || zScore > threshold[0];
-      const key = `${selectedSKU}_${item['Date']}_${index}`;
-      const originalItem = data.find(d => d['Material Code'] === item['Material Code'] && d['Date'] === item['Date']);
-      return {
-        'Material Code': item['Material Code'],
-        Description: item.Description,
-        Date: item.Date,
-        Sales: item.Sales,
-        isOutlier,
-        zScore,
-        index,
-        key,
-        originalSales: originalItem?.Sales ?? item.Sales,
-        note: typeof item.note === 'string' ? item.note : (item.note !== undefined ? String(item.note) : undefined)
-      };
-    });
-  }, [effectiveCleanedData, selectedSKU, threshold, data, treatZeroAsOutlier]);
-
-  const outliers = useMemo(() => {
-    return outlierData.filter(d => d.isOutlier);
-  }, [outlierData]);
-
-  // Always show all data
-  const filteredOutlierData = outlierData;
-
-  const chartData = useMemo(() => {
-    if (!selectedSKU || data.length === 0) return [];
-
-    const originalSkuData = data.filter(d => d['Material Code'] === selectedSKU)
-      .sort((a, b) => new Date(a['Date']).getTime() - new Date(b['Date']).getTime());
-    const cleanedSkuData = effectiveCleanedData.filter(d => d['Material Code'] === selectedSKU)
-      .sort((a, b) => new Date(a['Date']).getTime() - new Date(b['Date']).getTime());
-
-    return originalSkuData.map((originalItem) => {
-      const cleanedItem = cleanedSkuData.find(c => c['Date'] === originalItem['Date']);
-      const outlierItem = outlierData.find(o => o['Date'] === originalItem['Date']);
-      return {
-        date: originalItem['Date'],
-        originalSales: originalItem.Sales,
-        cleanedSales: cleanedItem?.Sales ?? originalItem.Sales,
-        outlier: outlierItem?.isOutlier ? originalItem.Sales : null
-      };
-    });
-  }, [data, effectiveCleanedData, selectedSKU, outlierData]);
-
-  const handleExportCleaning = () => {
-    if (data.length === 0 || cleanedData.length === 0) {
-      return;
-    }
-
-    try {
-      exportCleaningData(data, cleanedData, threshold[0]);
-    } catch (error) {
-      console.error("Export Error:", error instanceof Error ? error.message : "Failed to export data");
-    }
-  };
-
-  const handleImportFile = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-
-    if (!file.name.toLowerCase().endsWith('.csv')) {
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const csvText = e.target?.result as string;
-        const { previews, errors, metadata } = parseCleaningCSV(csvText);
-        
-        // Filter previews to only include SKUs that exist in current data
-        const currentSKUs = new Set(data.map(d => d['Material Code']));
-        const validPreviews = previews.filter(p => {
-          const skuExists = currentSKUs.has(p.sku);
-          const dateExists = data.some(d => d['Material Code'] === p.sku && d['Date'] === p.date);
-          return skuExists && dateExists;
-        });
-
-        const skuNotFoundErrors = previews
-          .filter(p => !currentSKUs.has(p.sku))
-          .map(p => `SKU "${p.sku}" not found in current dataset`);
-        
-        const dateNotFoundErrors = previews
-          .filter(p => currentSKUs.has(p.sku) && !data.some(d => d['Material Code'] === p.sku && d['Date'] === p.date))
-          .map(p => `Date "${p.date}" not found for SKU "${p.sku}"`);
-
-        setImportPreviews(validPreviews);
-        setImportErrors([...errors, ...skuNotFoundErrors, ...dateNotFoundErrors]);
-        setImportMetadata(metadata);
-        setImportFileName(file.name);
-        setShowImportDialog(true);
-        if (onFileNameChange) {
-          onFileNameChange(file.name);
-        }
-      } catch (error) {
-        console.error("Import Error:", error instanceof Error ? error.message : "Failed to parse CSV file");
-      }
-    };
-    
-    reader.readAsText(file);
-    // Reset the file input
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  const handleConfirmImport = () => {
-    try {
-      // Always apply corrections to the original data, not just cleanedData
-      let baseData = cleanedData.length > 0 ? cleanedData : data;
-      const updatedData = applyImportChanges(baseData, importPreviews);
-      // Ensure all original rows are present, with corrections applied
-      const allRows = data.map(orig => {
-        const corrected = updatedData.find(u => u['Material Code'] === orig['Material Code'] && u['Date'] === orig['Date']);
-        return corrected ? corrected : orig;
-      });
-      // Extract SKUs that were modified during import
-      const modifiedSKUs = Array.from(new Set(
-        importPreviews
-          .filter(p => (p.action === 'modify' || p.action === 'add_note') && p.sku)
-          .map(p => p.sku)
-      ));
-      onDataCleaning(allRows);
-      // Notify parent about imported SKUs for optimization
-      if (onImportDataCleaning && modifiedSKUs.length > 0) {
-        onImportDataCleaning(modifiedSKUs);
-      }
-      const modifications = importPreviews.filter(p => p.action === 'modify');
-      const noteAdditions = importPreviews.filter(p => p.action === 'add_note');
-      setShowImportDialog(false);
-      setImportPreviews([]);
-      setImportErrors([]);
-      setImportMetadata({});
-      setImportFileName('');
-    } catch (error) {
-      console.error("Import Error:", error instanceof Error ? error.message : "Failed to apply changes");
-    }
-  };
-
-  const handleDateClick = (date: string) => {
-    setHighlightedDate(date);
-    // Find the corresponding data point in all data, not just filtered
-    const dataPoint = outlierData.find(d => d['Date'] === date);
-    if (dataPoint) {
-      // Clear any existing editing state
-      setEditingOutliers({});
-      
-      // Temporarily show all data to ensure the element exists
-      const wasHidden = false;
-      
-      // Use setTimeout to ensure the DOM has updated
-      setTimeout(() => {
-        const element = document.getElementById(dataPoint.key);
-        if (element) {
-          element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }
-        // Restore the previous filter state
-        if (wasHidden) {
-          setEditingOutliers({});
-        }
-      }, 0);
-      
-      // Open the edit mode for this data point
-      handleEditOutlier(dataPoint.key);
-    }
-  };
-
-  const handleEditOutlier = (key: string) => {
-    const parts = key.split('_');
-    if (parts.length < 3) {
-      console.error('Invalid key format:', key);
-      return;
-    }
-    const date = parts[parts.length - 2];
-    const sku = parts.slice(0, -2).join('_');
-    // Search in effectiveCleanedData so editing always works
-    const currentItem = effectiveCleanedData.find(item => item['Material Code'] === sku && item['Date'] === date);
-    if (currentItem) {
-      const note = typeof currentItem.note === 'number' ? String(currentItem.note) : (currentItem.note || '');
-      // If we're already editing this row, close it
-      if (editingOutliers[key]) {
-        setEditingOutliers({});
-        setHighlightedDate(undefined);
-      } else {
-        // Otherwise, close any open row and open this one
-        setEditingOutliers({
-          [key]: {
-            value: currentItem.Sales,
-            note
-          }
-        });
-        setHighlightedDate(date);
-      }
-    } else {
-      console.error('Could not find item for editing:', { sku, date });
-    }
-  };
-
-  const handleSaveEdit = (key: string) => {
-    const editData = editingOutliers[key];
-    if (!editData) return;
-
-    const parts = key.split('_');
-    if (parts.length < 3) {
-      console.error('Invalid key format for save:', key);
-      return;
-    }
-    
-    const date = parts[parts.length - 2];
-    const sku = parts.slice(0, -2).join('_');
-
-    console.log('🧹 EDIT: Saving changes for SKU:', sku, 'Date:', date, 'New value:', editData.value);
-
-    const updatedData = cleanedData.map(item => {
-      if (item['Material Code'] === sku && item['Date'] === date) {
-        return { 
-          ...item, 
-          Sales: editData.value,
-          note: editData.note || undefined
+    if (!selectedSKU) return [];
+    return data
+      .filter(row => String(row['Material Code']) === selectedSKU)
+      .sort((left, right) => dateKey(left.Date).localeCompare(dateKey(right.Date)))
+      .map((row, index) => {
+        const date = dateKey(row.Date);
+        const intelligence = decisionByDate.get(date);
+        const originalSales = Number(intelligence?.originalValue ?? row.Sales);
+        const acceptedValue = intelligence?.acceptedValue ?? (
+          intelligence?.decision === 'keep_observed' ? originalSales : null
+        );
+        return {
+          ...row,
+          Date: date,
+          Sales: intelligence ? resolvedValue(intelligence) : originalSales,
+          isOutlier: Boolean(intelligence?.isException),
+          reviewRequired: Boolean(intelligence?.reviewRequired),
+          decision: intelligence?.decision || 'keep_observed',
+          score: intelligence?.score ?? null,
+          confidence: intelligence?.confidence ?? null,
+          index,
+          key: `${selectedSKU}_${date}`,
+          originalSales,
+          expectedValue: intelligence?.expectedValue ?? null,
+          lowerBound: intelligence?.lowerBound ?? null,
+          upperBound: intelligence?.upperBound ?? null,
+          suggestedValue: intelligence?.suggestedValue ?? null,
+          acceptedValue,
+          reasonCode: intelligence?.reasonCode,
+          explanation: intelligence?.explanation,
+          note: intelligence?.note || undefined,
+          updatedAt: intelligence?.updatedAt,
         };
-      }
-      return item;
-    });
-    
-    // Notify parent with the changed SKU
-    console.log('🧹 EDIT: SKU modified during manual editing, triggering optimization:', sku);
-    onDataCleaning(updatedData, [sku]);
-    
-    setEditingOutliers(prev => {
-      const updated = { ...prev };
-      delete updated[key];
-      return updated;
-    });
+      });
+  }, [data, decisionByDate, selectedSKU]);
 
-    const noteText = editData.note ? ` (Note: ${editData.note})` : '';
-    setHighlightedDate(undefined);
-  };
+  const unresolvedExceptions = useMemo(
+    () => outlierData.filter(point => (
+      point.isOutlier && (point.decision === 'unresolved' || point.reviewRequired)
+    )),
+    [outlierData],
+  );
+  const detectedCount = useMemo(
+    () => outlierData.filter(point => point.isOutlier).length,
+    [outlierData],
+  );
+  const modifiedCount = useMemo(
+    () => outlierData.filter(point => (
+      point.decision === 'exclude'
+      || (
+        ['accept_suggestion', 'custom'].includes(point.decision)
+        && point.acceptedValue !== null
+        && Number(point.acceptedValue) !== Number(point.originalSales)
+      )
+    )).length,
+    [outlierData],
+  );
 
-  const handleCancelEdit = (key: string) => {
-    setEditingOutliers(prev => {
-      const updated = { ...prev };
-      delete updated[key];
-      return updated;
-    });
-    setHighlightedDate(undefined);
-  };
+  const selectedDataPoint = useMemo(
+    () => outlierData.find(point => point.Date === highlightedDate),
+    [highlightedDate, outlierData],
+  );
 
-  const handlePrevSKU = () => {
-    const currentIndex = skus.indexOf(selectedSKU);
-    if (currentIndex > 0) {
-      setSelectedSKU(skus[currentIndex - 1]);
+  useEffect(() => {
+    if (outlierData.length === 0) {
+      setHighlightedDate(undefined);
+      return;
     }
+    const selectionContext = `${selectedSKU}:${cleaning?.revision?.id || ''}`;
+    if (cleaning?.revision && selectionContextRef.current !== selectionContext) {
+      selectionContextRef.current = selectionContext;
+      setHighlightedDate((unresolvedExceptions[0] || outlierData[0]).Date);
+      return;
+    }
+    if (!highlightedDate || !outlierData.some(point => point.Date === highlightedDate)) {
+      setHighlightedDate((unresolvedExceptions[0] || outlierData[0]).Date);
+    }
+  }, [cleaning?.revision, highlightedDate, outlierData, selectedSKU, unresolvedExceptions]);
+
+  const selectedPointKey = selectedDataPoint?.key;
+  const cleaningRevisionId = cleaning?.revision?.id;
+  useEffect(() => {
+    setSaveState('idle');
+    setSaveError(undefined);
+  }, [cleaningRevisionId, selectedPointKey]);
+
+  useEffect(() => {
+    if (!selectedDataPoint) return;
+    const pointRevision = `${cleaningRevisionId}:${selectedDataPoint.key}:${selectedDataPoint.updatedAt || ''}:${selectedDataPoint.decision}`;
+    if (draftPointRef.current === pointRevision) return;
+    draftPointRef.current = pointRevision;
+    setDraftValue(String(selectedDataPoint.acceptedValue ?? selectedDataPoint.originalSales));
+    setDraftNote(String(selectedDataPoint.note || ''));
+    setDraftDirty(false);
+  }, [cleaningRevisionId, selectedDataPoint]);
+
+  const chartData = useMemo(() => outlierData.map(point => ({
+    date: point.Date,
+    originalSales: point.originalSales,
+    acceptedSales: Number(point.Sales),
+    expectedSales: point.expectedValue,
+    suggestedSales: point.isOutlier ? point.suggestedValue : null,
+    toleranceRange: point.lowerBound !== null && point.upperBound !== null
+      ? [point.lowerBound, point.upperBound] as [number, number]
+      : null,
+    outlier: point.isOutlier && (
+      point.decision === 'unresolved' || point.reviewRequired
+    ) ? point.originalSales : null,
+    score: point.score,
+    note: point.note,
+  })), [outlierData]);
+
+  const currentExceptionPosition = unresolvedExceptions.findIndex(
+    point => point.Date === highlightedDate
+  ) + 1;
+
+  const selectAdjacentException = useCallback((direction: 'previous' | 'next') => {
+    if (unresolvedExceptions.length === 0) return;
+    const current = unresolvedExceptions.findIndex(point => point.Date === highlightedDate);
+    const nextIndex = direction === 'next'
+      ? (current + 1 + unresolvedExceptions.length) % unresolvedExceptions.length
+      : (current - 1 + unresolvedExceptions.length) % unresolvedExceptions.length;
+    setHighlightedDate(unresolvedExceptions[nextIndex].Date);
+  }, [highlightedDate, unresolvedExceptions]);
+
+  const updateForDecision = useCallback((
+    point: OutlierDataPoint,
+    decision: CleaningDecisionType,
+    acceptedValue?: number | null,
+    note = draftNote,
+  ): CleaningDecisionUpdate => ({
+    skuCode: String(point['Material Code']),
+    date: point.Date,
+    decision,
+    ...(decision === 'custom' ? { acceptedValue } : {}),
+    note,
+    expectedUpdatedAt: point.updatedAt,
+  }), [draftNote]);
+
+  const saveDecision = useCallback(async (
+    decision: CleaningDecisionType,
+    { trackUndo = true, autoAdvance = true }: { trackUndo?: boolean; autoAdvance?: boolean } = {},
+  ) => {
+    if (!selectedDataPoint) return false;
+    if (['keep_observed', 'custom', 'exclude'].includes(decision) && !draftNote.trim()) {
+      setSaveState('error');
+      setSaveError('Add a decision reason before resolving this exception.');
+      return false;
+    }
+    const customValue = Number(draftValue);
+    if (decision === 'custom' && (draftValue.trim() === '' || !Number.isFinite(customValue))) {
+      setSaveState('error');
+      setSaveError('Enter a valid custom value.');
+      return false;
+    }
+
+    const previous: UndoableDecision = {
+      skuCode: String(selectedDataPoint['Material Code']),
+      date: selectedDataPoint.Date,
+      decision: selectedDataPoint.decision,
+      acceptedValue: selectedDataPoint.acceptedValue,
+      note: String(selectedDataPoint.note || ''),
+    };
+    const nextException = unresolvedExceptions.length > 1
+      ? unresolvedExceptions[
+        (unresolvedExceptions.findIndex(point => point.Date === selectedDataPoint.Date) + 1)
+        % unresolvedExceptions.length
+      ]
+      : undefined;
+
+    setSaveState('saving');
+    setSaveError(undefined);
+    const saved = await saveDecisions([
+      updateForDecision(
+        selectedDataPoint,
+        decision,
+        decision === 'custom' ? customValue : undefined,
+      ),
+    ]);
+    if (!saved) {
+      setSaveState('error');
+      setSaveError('The latest decision was reloaded. Review it and try again.');
+      return false;
+    }
+    if (trackUndo) setLastDecision(previous);
+    setDraftDirty(false);
+    setSaveState('saved');
+    if (autoAdvance && nextException && nextException.Date !== selectedDataPoint.Date) {
+      setHighlightedDate(nextException.Date);
+    }
+    return true;
+  }, [
+    draftNote,
+    draftValue,
+    saveDecisions,
+    selectedDataPoint,
+    unresolvedExceptions,
+    updateForDecision,
+  ]);
+
+  useEffect(() => {
+    if (!draftDirty || !selectedDataPoint || selectedDataPoint.decision === 'unresolved') return;
+    const timeout = window.setTimeout(() => {
+      void saveDecision(selectedDataPoint.decision, { autoAdvance: false });
+    }, 700);
+    return () => window.clearTimeout(timeout);
+  }, [draftDirty, saveDecision, selectedDataPoint]);
+
+  const handleUndo = async () => {
+    if (!lastDecision || !selectedDataPoint) return;
+    const point = outlierData.find(item => (
+      String(item['Material Code']) === lastDecision.skuCode && item.Date === lastDecision.date
+    ));
+    if (!point) return;
+    setHighlightedDate(point.Date);
+    setSaveState('saving');
+    const saved = await saveDecisions([{
+      skuCode: lastDecision.skuCode,
+      date: lastDecision.date,
+      decision: lastDecision.decision,
+      acceptedValue: lastDecision.acceptedValue,
+      note: lastDecision.note,
+      expectedUpdatedAt: point.updatedAt,
+    }]);
+    setSaveState(saved ? 'saved' : 'error');
+    if (saved) setLastDecision(null);
   };
 
-  const handleNextSKU = () => {
-    const currentIndex = skus.indexOf(selectedSKU);
-    if (currentIndex < skus.length - 1) {
-      setSelectedSKU(skus[currentIndex + 1]);
+  const batchCandidates = useMemo(
+    () => unresolvedExceptions.filter(point => point.suggestedValue !== null),
+    [unresolvedExceptions],
+  );
+
+  const handleBatchAccept = async () => {
+    setShowBatchConfirmation(false);
+    if (batchCandidates.length === 0) return;
+    setSaveState('saving');
+    const saved = await saveDecisions(batchCandidates.map(point => (
+      updateForDecision(point, 'accept_suggestion', undefined, '')
+    )));
+    setSaveState(saved ? 'saved' : 'error');
+    if (!saved) setSaveError('Some decisions changed while you were reviewing them. The latest revision was reloaded.');
+  };
+
+  const handleExport = async () => {
+    if (!cycleId || !salesZoneId || !cleaning?.revision) return;
+    try {
+      const response = await apiJson<FullCleaningResponse>(
+        `/api/sop-cycles/${cycleId}/zones/${salesZoneId}/cleaning`
+      );
+      const header = [
+        'SKU', 'Date', 'Observed', 'Expected', 'Lower bound', 'Upper bound',
+        'Suggested', 'Accepted', 'Decision', 'Reason code', 'Explanation',
+        'Decision note', 'Method', 'Method version', 'Updated at',
+      ];
+      const rows = response.cleaning.decisions.map(decision => [
+        decision.skuCode,
+        decision.date,
+        decision.originalValue,
+        decision.expectedValue,
+        decision.lowerBound,
+        decision.upperBound,
+        decision.suggestedValue,
+        decision.acceptedValue,
+        decision.decision,
+        decision.reasonCode,
+        decision.explanation,
+        decision.note,
+        decision.method,
+        decision.methodVersion,
+        decision.updatedAt,
+      ]);
+      const csv = [header, ...rows].map(row => row.map(csvCell).join(',')).join('\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `cleaning-decisions-cycle-${cycleId}-zone-${salesZoneId}.csv`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (exportError) {
+      toast({
+        title: 'Export failed',
+        description: exportError instanceof Error ? exportError.message : 'Could not export cleaning decisions.',
+        variant: 'destructive',
+      });
     }
   };
 
   if (data.length === 0) {
+    return <div className="py-8 text-center text-slate-500">No data is available for cleaning.</div>;
+  }
+
+  if (!cycleId || !salesZoneId) {
     return (
-      <div className="text-center py-8 text-slate-500">
-        No data available for outlier detection. Please upload data first.
+      <div className="enterprise-surface flex min-h-64 items-center justify-center p-6 text-center">
+        <div>
+          <AlertCircle className="mx-auto h-6 w-6 text-amber-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">Choose a cycle and sales-zone workspace</p>
+          <p className="mt-1 text-xs text-slate-500">Cleaning decisions must belong to a specific cycle-zone input.</p>
+        </div>
       </div>
     );
   }
 
+  if ((isLoading || isAnalyzing) && !cleaning?.revision) {
+    return (
+      <div className="enterprise-surface flex min-h-64 items-center justify-center p-6 text-center">
+        <div>
+          <Loader2 className="mx-auto h-7 w-7 animate-spin text-blue-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">
+            {isAnalyzing ? 'Analyzing demand patterns…' : 'Loading cleaning intelligence…'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">No correction is applied without a user decision.</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error && !cleaning?.revision) {
+    return (
+      <div className="enterprise-surface flex min-h-64 items-center justify-center p-6 text-center">
+        <div>
+          <AlertCircle className="mx-auto h-7 w-7 text-red-600" />
+          <p className="mt-3 text-sm font-semibold text-slate-900">Cleaning intelligence could not be loaded</p>
+          <p className="mt-1 max-w-lg text-xs text-slate-500">{error}</p>
+          <Button className="mt-4" size="sm" variant="outline" onClick={() => void reload()}>
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" /> Retry
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const workbench = (
+    <CleaningWorkbench
+      selectedSKU={selectedSKU}
+      description={descriptions[selectedSKU]}
+      chartData={chartData}
+      periodData={outlierData}
+      selectedDataPoint={selectedDataPoint}
+      highlightedDate={highlightedDate}
+      draftValue={draftValue}
+      draftNote={draftNote}
+      saveState={isSaving ? 'saving' : saveState}
+      saveError={saveError || error}
+      exceptionPosition={currentExceptionPosition}
+      exceptionCount={unresolvedExceptions.length}
+      detectedCount={detectedCount}
+      modifiedCount={modifiedCount}
+      canUndo={Boolean(lastDecision && lastDecision.skuCode === selectedSKU)}
+      canBatchAccept={batchCandidates.length > 0}
+      disabled={isSaving || isAnalyzing}
+      onSelectDate={setHighlightedDate}
+      onValueChange={value => {
+        setDraftValue(value);
+        setDraftDirty(true);
+        setSaveState('idle');
+      }}
+      onNoteChange={note => {
+        setDraftNote(note);
+        setDraftDirty(true);
+        setSaveState('idle');
+      }}
+      onDecision={decision => void saveDecision(decision)}
+      onBatchAccept={() => setShowBatchConfirmation(true)}
+      onPreviousException={() => selectAdjacentException('previous')}
+      onNextException={() => selectAdjacentException('next')}
+      onUndo={() => void handleUndo()}
+      onExpand={showModal ? undefined : () => setShowModal(true)}
+      expanded={showModal}
+    />
+  );
+
   return (
-    <div className="space-y-6">
-      {/* Export/Import Section */}
+    <div className="space-y-4">
       <OutlierExportImport
-        onExport={handleExportCleaning}
-        onImportClick={() => fileInputRef.current?.click()}
-        isExportDisabled={cleanedData.length === 0}
+        onExport={() => void handleExport()}
+        isExportDisabled={!cleaning?.revision}
       />
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".csv"
-        onChange={handleImportFile}
-        className="hidden"
-      />
-
-      {/* Controls */}
       <OutlierControls
-        selectedSKU={selectedSKU}
-        skus={Array.from(new Set(skus.filter(Boolean)))}
+        skus={orderedSkus}
         threshold={threshold}
-        onSKUChange={setSelectedSKU}
         onThresholdChange={setThreshold}
-        onPrevSKU={handlePrevSKU}
-        onNextSKU={handleNextSKU}
-        treatZeroAsOutlier={treatZeroAsOutlier}
-        setTreatZeroAsOutlier={setTreatZeroAsOutlier}
+        onThresholdCommit={value => void analyze(value[0])}
+        onAnalyze={() => void analyze(threshold[0])}
+        isAnalyzing={isAnalyzing}
+        skuCounts={cleaning?.skuCounts}
         descriptions={descriptions}
       />
 
-      {/* Statistics */}
-      <OutlierStatistics
-        totalRecords={outlierData.length}
-        outliersCount={outliers.length}
-        cleanRecords={outlierData.length - outliers.length}
-        outlierRate={outlierData.length > 0 ? ((outliers.length / outlierData.length) * 100) : 0}
-      />
-
-      {/* Chart */}
-      <OutlierChart 
-        data={chartData} 
-        selectedSKU={selectedSKU} 
-        onDateClick={handleDateClick}
-        highlightedDate={highlightedDate}
-      />
-
-      {/* Data Editing Table */}
-      <OutlierDataTable
-        filteredData={filteredOutlierData}
-        selectedSKU={selectedSKU}
-        editingOutliers={editingOutliers}
-        onEditOutlier={handleEditOutlier}
-        onSaveEdit={handleSaveEdit}
-        onCancelEdit={handleCancelEdit}
-        onEditValueChange={(key, value) => setEditingOutliers({
-          ...editingOutliers,
-          [key]: { ...editingOutliers[key], value }
-        })}
-        onEditNoteChange={(key, note) => setEditingOutliers(prev => {
-          const updated = { ...prev };
-          updated[key] = { ...updated[key], note: String(note) };
-          return updated;
-        })}
-        highlightedDate={highlightedDate}
-      />
-
-      {/* Actions */}
-      <div className="flex items-center justify-between bg-slate-50 rounded-lg p-4">
-        <div className="flex items-center space-x-2">
-          {outliers.length > 0 ? (
-            <>
-              <AlertTriangle className="h-5 w-5 text-orange-500" />
-              <span className="text-slate-700">
-                {outliers.length} outlier{outliers.length !== 1 ? 's' : ''} detected for {selectedSKU}
-              </span>
-              <Badge variant="destructive">{outliers.length}</Badge>
-            </>
-          ) : (
-            <>
-              <Zap className="h-5 w-5 text-green-500" />
-              <span className="text-slate-700">No outliers detected for {selectedSKU}</span>
-              <Badge variant="secondary">Clean</Badge>
-            </>
-          )}
+      {error && cleaning?.revision && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+          <span className="inline-flex items-center gap-2"><AlertCircle className="h-4 w-4" /> {error}</span>
+          <Button size="sm" variant="outline" onClick={() => void reload()}>Reload latest</Button>
         </div>
-      </div>
+      )}
 
-      {/* Import Preview Dialog */}
-      <ImportPreviewDialog
-        open={showImportDialog}
-        onOpenChange={setShowImportDialog}
-        previews={importPreviews}
-        errors={importErrors}
-        metadata={importMetadata}
-        onConfirm={handleConfirmImport}
-        fileName={importFileName}
-      />
+      {cleaning?.revision?.inheritedFromRevisionId && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-900">
+          These decisions were inherited as a reviewable draft from the same dataset version. Confirm every flagged exception before approval.
+        </div>
+      )}
+
+      {chartData.length > 0 ? (!showModal && workbench) : (
+        <div className="enterprise-surface flex min-h-64 items-center justify-center p-6 text-center text-sm text-slate-500">
+          No analyzed history is available for the selected product.
+        </div>
+      )}
+
+      <Dialog open={showModal} onOpenChange={setShowModal}>
+        <DialogContent fullscreen className="overflow-hidden">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Cleaning workbench for {selectedSKU}</DialogTitle>
+          </DialogHeader>
+          {showModal && workbench}
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={showBatchConfirmation} onOpenChange={setShowBatchConfirmation}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Accept {batchCandidates.length} suggestions for {selectedSKU}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Each suggestion remains an individual auditable decision. Periods without a valid suggestion will stay unresolved.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Review individually</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleBatchAccept()}>Accept suggestions</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 };

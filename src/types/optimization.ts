@@ -9,7 +9,8 @@ export interface OptimizationQueueItem {
     | 'ai'
     | 'csv_upload_sales_data'
     | 'csv_upload_data_cleaning'
-    | 'manual_edit_data_cleaning';
+    | 'manual_edit_data_cleaning'
+    | 'metric_weight_change';
   method: 'ai' | 'grid';
   priority?: number;
   timestamp: number;
@@ -34,7 +35,7 @@ export type OptimizationStatus = 'not_started' | 'queued' | 'running' | 'done' |
 
 export interface OptimizationResult {
   parameters: Record<string, number>;
-  accuracy: number;
+  
   confidence?: number;
   reasoning?: string;
   updatedAt: string;
@@ -59,3 +60,21 @@ export type SKUModelOptimizationState = {
     [modelId: string]: ModelOptimizationState;
   };
 }; 
+
+export interface Job {
+  id: number;
+  userId: string;
+  sku: string;
+  modelId: string;
+  method: 'grid' | 'ai';
+  payload: string; // JSON string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
+  progress: number;
+  attempts: number;
+  result: string | null; // JSON string
+  error: string | null;
+  priority: number;
+  reason: string;
+  createdAt: string;
+  updatedAt: string;
+} 
