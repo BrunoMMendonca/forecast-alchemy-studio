@@ -289,17 +289,22 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
     }
   }, [cleaning?.revision, highlightedDate, outlierData, selectedSKU, unresolvedExceptions]);
 
+  const selectedPointKey = selectedDataPoint?.key;
+  const cleaningRevisionId = cleaning?.revision?.id;
+  useEffect(() => {
+    setSaveState('idle');
+    setSaveError(undefined);
+  }, [cleaningRevisionId, selectedPointKey]);
+
   useEffect(() => {
     if (!selectedDataPoint) return;
-    const pointRevision = `${selectedDataPoint.key}:${selectedDataPoint.updatedAt || ''}:${selectedDataPoint.decision}`;
+    const pointRevision = `${cleaningRevisionId}:${selectedDataPoint.key}:${selectedDataPoint.updatedAt || ''}:${selectedDataPoint.decision}`;
     if (draftPointRef.current === pointRevision) return;
     draftPointRef.current = pointRevision;
     setDraftValue(String(selectedDataPoint.acceptedValue ?? selectedDataPoint.originalSales));
     setDraftNote(String(selectedDataPoint.note || ''));
     setDraftDirty(false);
-    setSaveState('idle');
-    setSaveError(undefined);
-  }, [selectedDataPoint]);
+  }, [cleaningRevisionId, selectedDataPoint]);
 
   const chartData = useMemo(() => outlierData.map(point => ({
     date: point.Date,
