@@ -4,7 +4,9 @@ import { cn } from '@/lib/utils';
 import { NormalizedSalesData } from '@/types/forecast';
 import type { CleaningDecisionType } from '@/types/cleaning';
 
-export type OutlierDataPoint = NormalizedSalesData & {
+type SalesRowFields = Pick<NormalizedSalesData, 'Material Code' | 'Description' | 'Date' | 'Sales'>;
+
+export type OutlierDataPoint = SalesRowFields & {
   isOutlier: boolean;
   reviewRequired: boolean;
   decision: CleaningDecisionType;

@@ -53,6 +53,7 @@ export interface NormalizedSalesData {
   'Description'?: string;
   'Date': string;
   'Sales': number;
+  note?: string;
   [key: string]: string | number | undefined;
 }
 

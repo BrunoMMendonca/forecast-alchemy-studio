@@ -222,6 +222,7 @@ interface SetupWizardState {
       isExisting?: boolean;
       id?: number;
       sourceFile?: string;
+      isAutomatic?: boolean;
     }>;
     pendingClusters: Array<{
       name: string;
@@ -1745,7 +1746,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
 
   createSopCycleConfig: async (config) => {
     set(state => {
-      const companyId = state.company?.id || config.companyId || 0;
+      const companyId = state.company?.id || (config as Partial<SopCycleConfig>).companyId || 0;
       const nextConfig = { ...config, companyId };
       const existingIndex = state.sopCycleConfigs.findIndex(existing =>
         (existing.divisionId || null) === (nextConfig.divisionId || null)

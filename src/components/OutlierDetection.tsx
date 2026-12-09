@@ -180,7 +180,8 @@ export const OutlierDetection: React.FC<OutlierDetectionProps> = ({
       };
     });
     const changedSkus = Array.from(new Set(decisions.map(decision => decision.skuCode)));
-    onDataCleaningRef.current(acceptedData, changedSkus, canonicalDatasetId);
+    // Rows with a cleaning decision also carry a boolean flag, which the shared row type cannot express.
+    onDataCleaningRef.current(acceptedData as NormalizedSalesData[], changedSkus, canonicalDatasetId);
   }, [canonicalDatasetId, cleaning?.appliedDecisions, cleaning?.revision, data]);
 
   useEffect(() => {

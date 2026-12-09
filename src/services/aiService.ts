@@ -1,4 +1,9 @@
-import { AISettings } from '@/config/settings';
+interface AISettings {
+  enabled: boolean;
+  model: string;
+  interactiveMode: boolean;
+  confidenceThreshold: number;
+}
 
 export interface AIQuestion {
   id: string;

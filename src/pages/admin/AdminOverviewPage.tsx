@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, Clock3, Database, HardDrive, Server, Users, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock3, Database, HardDrive, Server, Users, XCircle, type LucideIcon } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
@@ -66,13 +66,13 @@ export const AdminOverviewPage: React.FC = () => {
       </section>
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5" aria-label="Operational totals">
-        {[
+        {([
           ['Companies', data.counts.companies || 0, Users],
           ['Pending', queue.pending || 0, Clock3],
           ['Running', queue.running || 0, Server],
           ['Failed', queue.failed || 0, XCircle],
           ['API memory', bytes(data.metrics.apiMemoryRssBytes), HardDrive],
-        ].map(([label, value, Icon]) => (
+        ] as Array<[string, string | number, LucideIcon]>).map(([label, value, Icon]) => (
           <Card key={String(label)}><CardContent className="p-4"><div className="flex items-center justify-between"><p className="text-sm text-slate-500">{label}</p><Icon className="h-4 w-4 text-slate-400" /></div><p className="mt-2 text-2xl font-semibold">{value}</p></CardContent></Card>
         ))}
       </section>
