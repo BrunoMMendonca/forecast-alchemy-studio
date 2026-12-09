@@ -1,14 +1,7 @@
 # Database
 
-`schema.sql` is the canonical development schema for Forecast Alchemy.
-
-Older exploratory, repair, and migration scripts are preserved under:
-
-- `database/legacy-schemas/`
-- `database/legacy-root-scripts/`
-
-Those legacy files are reference material only. Do not use them as the active
-setup path unless they have been reviewed and converted into a named migration.
+`schema.sql` is the canonical development schema for Forecast Alchemy, and
+`migrations/` holds the changes applied on top of it.
 
 ## Configure
 
