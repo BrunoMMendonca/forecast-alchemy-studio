@@ -27,6 +27,7 @@ assert.match(workflow, /test-results/, 'Playwright traces, videos, and screensho
 for (const script of [
   'test:production-ledger-release',
   'test:dependency-audit',
+  'typecheck',
   'test:setup-csv-discovery',
   'test:legacy-retirement',
   'test:organization-workflow',
