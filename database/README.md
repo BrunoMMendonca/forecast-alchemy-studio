@@ -21,18 +21,17 @@ Create the target PostgreSQL database first, then run:
 npm run init:db
 ```
 
-This executes:
-
-```text
-database/schema.sql
-```
+On an empty database this runs `database/schema.sql` and then every file in
+`database/migrations/` in name order, recording each one in the
+`schema_migrations` table. Run again later, it applies only the migrations that
+are not recorded yet, so it is safe to repeat.
 
 ## Docker
 
 For local development, start PostgreSQL with:
 
 ```bash
-docker compose up -d postgres
+docker compose up -d --wait postgres
 ```
 
 The service uses the `PG*` values from `.env`, with development fallbacks that
