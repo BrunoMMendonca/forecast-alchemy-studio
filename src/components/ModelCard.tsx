@@ -5,7 +5,6 @@ import { Badge } from '@/components/ui/badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { ModelConfig } from '@/types/forecast';
 import { SalesData } from '@/types/forecast';
-import { ParameterControl } from './ParameterControl';
 import { Info, Star, Calendar, TrendingUp, Lock, BarChart3 } from 'lucide-react';
 import { useModelUIStore, ModelMethod } from '@/store/optimizationStore';
 import { ParameterControlContainer } from './ParameterControlContainer';
