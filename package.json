@@ -87,7 +87,6 @@
     "lodash.isequal": "^4.5.0",
     "lucide-react": "^0.462.0",
     "moment-timezone": "^0.6.0",
-    "multer": "^2.0.1",
     "next-themes": "^0.3.0",
     "openai": "^6.49.0",
     "papaparse": "^5.5.3",
