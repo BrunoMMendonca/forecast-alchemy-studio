@@ -1,7 +1,6 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
-import { componentTagger } from "lovable-tagger";
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
@@ -23,11 +22,7 @@ export default defineConfig(({ mode }) => {
         }
       }
     },
-    plugins: [
-      react(),
-      mode === 'development' &&
-      componentTagger(),
-    ].filter(Boolean),
+    plugins: [react()],
     resolve: {
       alias: {
         "@": path.resolve(__dirname, "./src"),
@@ -47,9 +42,7 @@ export default defineConfig(({ mode }) => {
               || id.includes('react-router') || id.includes('scheduler')) {
               return 'react-vendor';
             }
-            if (id.includes('@mui') || id.includes('@emotion')) return 'mui-vendor';
             if (id.includes('@radix-ui')) return 'radix-vendor';
-            if (id.includes('framer-motion')) return 'motion-vendor';
             if (id.includes('date-fns')) return 'date-vendor';
             return undefined;
           },
