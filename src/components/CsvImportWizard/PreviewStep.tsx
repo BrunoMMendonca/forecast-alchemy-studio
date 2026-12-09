@@ -80,6 +80,7 @@ interface PreviewStepProps {
   data: any[];
   header: string[];
   originalHeaders: string[];
+  fileTotals?: { rows: number; columns: number } | null;
   onSeparatorChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
   onTransposeChange: (isChecked: boolean) => void;
   onBackToChoice: () => void;
@@ -105,6 +106,7 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
   data,
   header,
   originalHeaders,
+  fileTotals = null,
   onSeparatorChange,
   onTransposeChange,
   onBackToChoice,
@@ -299,6 +301,19 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
     : header.map((_, index) => index);
   const hiddenColumnCount = header.length - visibleColumnIndexes.length;
 
+  // The server sends a sample of a large file. Say so, and say that the import
+  // covers the whole file.
+  const sampleParts: string[] = [];
+  if (fileTotals && fileTotals.rows > data.length) {
+    sampleParts.push(`the first ${data.length} of ${fileTotals.rows} rows`);
+  }
+  if (fileTotals && fileTotals.columns > header.length) {
+    sampleParts.push(`the first ${header.length} of ${fileTotals.columns} columns`);
+  }
+  const sampleNote = sampleParts.length > 0
+    ? `Showing ${sampleParts.join(' and ')}. The whole file is imported.`
+    : '';
+
   return (
     <div className={compact ? 'mx-auto max-w-[1480px] space-y-5 pb-16' : 'space-y-5'}>
       <div>
@@ -385,7 +400,7 @@ export const PreviewStep: React.FC<PreviewStepProps> = ({
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
               <span className="font-medium text-slate-700">Sample preview · {data.length} row{data.length === 1 ? '' : 's'}</span>
-              {data.length >= PREVIEW_ROW_LIMIT}
+              {sampleNote && <span className="text-xs text-slate-500">{sampleNote}</span>}
               {hiddenColumnCount > 0 && <span className="text-xs text-slate-500">{hiddenColumnCount} middle period columns hidden in preview · all will be imported</span>}
             </div>
             <div className="overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">

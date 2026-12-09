@@ -35,6 +35,7 @@
     "test:product-lifecycle": "node scripts/test-product-lifecycle.js",
     "test:product-lifecycle-integration": "node --import=dotenv/config scripts/test-product-lifecycle-integration.js",
     "test:multi-division-import": "node --import=dotenv/config scripts/test-multi-division-import.js",
+    "test:import-full-file": "node --import=dotenv/config scripts/test-import-full-file.js",
     "test:production-ledger": "node scripts/check-production-ledger.js",
     "test:production-ledger-release": "node scripts/check-production-ledger.js --release",
     "test:dependency-audit": "npm audit --omit=dev --audit-level=high",

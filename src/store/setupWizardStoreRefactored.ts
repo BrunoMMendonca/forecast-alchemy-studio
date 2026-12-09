@@ -1896,7 +1896,7 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
     if (!sessionToken) {
       return { success: false, error: 'Your session has expired. Please log in again.' };
     }
-    if (!csvData.headers || !csvData.data || !csvData.columnMappings) {
+    if (!csvData.originalCsv || !csvData.columnMappings) {
       return { success: false, error: 'The setup CSV mapping is incomplete.' };
     }
 
@@ -1908,13 +1908,14 @@ export const useSetupWizardStore = create<SetupWizardState>((set, get) => ({
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          headers: csvData.headers,
-          data: csvData.data,
-          mappings: csvData.columnMappings,
-          dateFormat: csvData.dateFormat,
+          csvData: csvData.originalCsv,
+          separator: csvData.separator,
           transpose: csvData.transpose,
+          dateFormat: csvData.dateFormat,
+          numberFormat: csvData.numberFormat,
+          mappings: csvData.columnMappings,
+          columnRoles: csvData.columnRoles,
           finalColumnRoles: csvData.finalColumnRoles,
-          originalCsvString: csvData.originalCsv,
         }),
       });
       const result = await response.json();

@@ -7,13 +7,16 @@ import { appendTenantScopeFilter, authenticateToken } from '../auth.js';
 import {
   detectColumnRoles,
   inferDateFrequency,
-  normalizeAndPivotData,
-  parseCsvWithHeaders,
   parseDateWithFormat,
-  parseNumberWithFormat,
-  transposeData
 } from '../utils.js';
-import Papa from 'papaparse';
+import {
+  buildImportTable,
+  ImportValidationError,
+  parseSalesValue,
+  PREVIEW_COLUMN_LIMIT,
+  PREVIEW_ROW_LIMIT,
+  readCsvTable,
+} from '../csvImport.js';
 import { pgPool } from '../db.js';
 import { buildLifecycleCanonicalizer } from '../lifecycle.js';
 
@@ -22,6 +25,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsDir = path.resolve(__dirname, '../../../uploads');
 
 fs.mkdirSync(uploadsDir, { recursive: true });
+
+const TIME_SERIES_INSERT_BATCH = 5000;
 
 // Generate preview of CSV data with column role detection
 router.post('/generate-preview', authenticateToken, async (req, res) => {
@@ -39,16 +44,14 @@ router.post('/generate-preview', authenticateToken, async (req, res) => {
       transposed: transposed
     });
 
-    // Use the robust parser with the requested separator
-    let { data, headers, separator } = parseCsvWithHeaders(csvData, requestedSeparator);
+    // Read the file exactly as the import will read it.
+    const { data, headers, separator } = readCsvTable({
+      csvData,
+      separator: requestedSeparator,
+      transpose: transposed,
+    });
 
     console.log('[generate-preview] Detected headers:', headers);
-
-    if (transposed) {
-      const transposedResult = transposeData(data, headers);
-      data = transposedResult.data;
-      headers = transposedResult.headers;
-    }
 
     // Get column roles as objects first, passing the date format
     const columnRolesObjects = detectColumnRoles(headers, requestedDateFormat);
@@ -59,7 +62,7 @@ router.post('/generate-preview', authenticateToken, async (req, res) => {
     console.log('[generate-preview] Headers:', headers);
 
     // Process preview data to show how dates would be interpreted with the selected format
-    const processedPreviewRows = data.slice(0, 100).map((row, rowIdx) => {
+    const processedPreviewRows = data.slice(0, PREVIEW_ROW_LIMIT).map((row, rowIdx) => {
       const processedRow = {};
       headers.forEach((header, index) => {
         const value = row[header];
@@ -67,7 +70,7 @@ router.post('/generate-preview', authenticateToken, async (req, res) => {
 
         if (role === 'Date') {
           // For date columns, validate the cell value (sales numbers) against number format
-          const parsedNumber = parseNumberWithFormat(value, requestedNumberFormat);
+          const parsedNumber = parseSalesValue(value, requestedNumberFormat);
           if (!isNaN(parsedNumber)) {
             processedRow[header] = parsedNumber;
           } else {
@@ -96,9 +99,13 @@ router.post('/generate-preview', authenticateToken, async (req, res) => {
     });
 
     res.json({
-      headers: processedHeaders.slice(0, 50),
-      originalHeaders: headers.slice(0, 50), // Add original headers for data access
+      // The preview is a sample. The totals let the screen say so, and the
+      // import reads the whole file again on the server.
+      headers: processedHeaders.slice(0, PREVIEW_COLUMN_LIMIT),
+      originalHeaders: headers.slice(0, PREVIEW_COLUMN_LIMIT), // Add original headers for data access
       previewRows: processedPreviewRows,
+      totalRows: data.length,
+      totalColumns: headers.length,
       columnRoles,
       separator,
       transposed: !!transposed,
@@ -120,15 +127,18 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
   let auditFilePath;
 
   try {
+    // The request carries the file and the user's choices. Rows are never
+    // taken from the request: the browser only holds a sample of the file.
     const {
-      headers,
-      data,
-      mappings,
-      dateRange,
-      dateFormat,
+      csvData,
+      separator,
       transpose,
+      dateFormat,
+      numberFormat,
+      mappings: statedMappings,
+      columnRoles: statedColumnRoles,
+      dateRange,
       finalColumnRoles,
-      originalCsvString,
       divisionId: requestedDivisionId,
       salesZoneId: requestedSalesZoneId,
       selectedDivision,
@@ -137,27 +147,26 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
       salesZoneField
     } = req.body;
 
-    if (!Array.isArray(headers) || !Array.isArray(data) || !Array.isArray(mappings)) {
+    if (typeof csvData !== 'string' || csvData.trim() === '') {
       return res.status(400).json({
-        error: 'Invalid import payload',
-        details: 'Headers, data, and mappings must be arrays.'
+        error: 'The CSV file is required.',
+        details: 'Send the file contents as csvData. Rows sent separately are not imported.'
       });
     }
 
-    if (!mappings.some(mapping => mapping.role === 'Material Code')) {
-      return res.status(400).json({ error: 'A Material Code column mapping is required.' });
-    }
-
-    const dataRows = data.map(row => headers.map(header => row[header]));
-    const normalized = normalizeAndPivotData(
-      dataRows,
-      mappings,
-      dateRange,
+    const table = buildImportTable({
+      csvData,
+      separator,
+      transpose: Boolean(transpose),
       dateFormat,
-      headers
-    );
+      numberFormat,
+      mappings: statedMappings,
+      columnRoles: statedColumnRoles,
+      dateRange,
+    });
+    const mappings = table.mappings;
 
-    if (normalized.data.length === 0) {
+    if (table.rows.length === 0) {
       return res.status(400).json({
         error: 'No sales rows could be imported.',
         details: 'Check the material, date, and sales column mappings.'
@@ -186,7 +195,8 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
       || (mappings.some(mapping => mapping.role === 'Division') ? 'Division' : null);
     const zoneColumn = salesZoneField
       || ['Sales Zone', 'Cluster', 'Region', 'Market'].find(field =>
-        normalized.data.some(row => row[field] !== undefined && String(row[field]).trim())
+        table.rows.some(row =>
+          row.attributes[field] !== undefined && String(row.attributes[field]).trim())
       );
     const divisionsResult = await client.query(
       `SELECT id, name
@@ -242,50 +252,42 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
         details: 'Organization Setup is configured for combined sales-zone uploads.'
       });
     }
+    const attributeExclusions = new Set(['Material Code', 'Description', 'Date', 'Sales', 'Division']);
     const groupedRows = new Map();
-    for (const row of normalized.data) {
-      const skuCode = String(row['Material Code'] ?? '').trim();
-      const parsedDate = new Date(row.Date);
-      const value = Number(row.Sales);
-
-      if (!skuCode || Number.isNaN(parsedDate.getTime()) || !Number.isFinite(value)) {
-        continue;
-      }
+    for (const row of table.rows) {
+      const skuCode = String(row.materialCode ?? '').trim();
+      if (!skuCode) continue;
 
       const division = explicitDivision
         || (divisionColumn
-          ? divisionsByName.get(String(row[divisionColumn] ?? '').trim().toLowerCase())
+          ? divisionsByName.get(String(row.attributes[divisionColumn] ?? '').trim().toLowerCase())
           : divisionsResult.rows[0]);
       if (!division) {
-        throw new Error(
-          `Division "${String(row[divisionColumn] ?? '').trim()}" does not exist or is inactive.`
+        throw new ImportValidationError(
+          `Division "${String(row.attributes[divisionColumn] ?? '').trim()}" does not exist or is inactive.`,
+          { details: `Found for ${skuCode}. Create the division in Organization Setup or correct the file.` }
         );
       }
       const zoneName = selectedSalesZone
-        || (zoneColumn ? String(row[zoneColumn] ?? '').trim() : '');
+        || (zoneColumn ? String(row.attributes[zoneColumn] ?? '').trim() : '');
       const zoneKey = zoneName || '__explicit_zone__';
       const groupKey = `${division.id}\u0000${zoneKey}`;
       if (!groupedRows.has(groupKey)) {
         groupedRows.set(groupKey, {
           division,
           zoneKey,
-          rowsBySkuAndDate: new Map()
+          rowsBySkuAndDate: new Map(),
+          productsBySku: new Map()
         });
       }
-      const rowsBySkuAndDate = groupedRows.get(groupKey).rowsBySkuAndDate;
-      const date = parsedDate.toISOString().slice(0, 10);
-      const key = `${skuCode}\u0000${date}`;
-      const existing = rowsBySkuAndDate.get(key);
-      rowsBySkuAndDate.set(key, {
-        skuCode,
-        description: row.Description ? String(row.Description).trim() : null,
-        date,
-        value: (existing?.value || 0) + value,
+      const group = groupedRows.get(groupKey);
+      // When a product appears on several rows, the last row describes it and
+      // the sales of all its rows are added together.
+      group.productsBySku.set(skuCode, {
+        description: row.description ? String(row.description).trim() : null,
         attributes: Object.fromEntries(
-          Object.entries(row)
-            .filter(([field]) =>
-              !['Material Code', 'Description', 'Date', 'Sales', 'Division'].includes(field)
-            )
+          Object.entries(row.attributes)
+            .filter(([field]) => !attributeExclusions.has(field))
             .map(([field, attributeValue]) => {
               if (lifecycleEnabled && lifecycleFieldNames.has(field.toLowerCase())) {
                 return ['Lifecycle Phase', canonicalizeLifecycle(attributeValue) || attributeValue];
@@ -293,6 +295,15 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
               return [field, attributeValue];
             })
         )
+      });
+      table.dates.forEach((date, position) => {
+        const key = `${skuCode}\u0000${date}`;
+        const existing = group.rowsBySkuAndDate.get(key);
+        group.rowsBySkuAndDate.set(key, {
+          skuCode,
+          date,
+          value: (existing?.value || 0) + row.values[position]
+        });
       });
     }
     if (groupedRows.size === 0) {
@@ -302,7 +313,7 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
       });
     }
 
-    const csvContent = originalCsvString || Papa.unparse(data, { columns: headers });
+    const csvContent = csvData;
     const csvHash = crypto.createHash('sha256').update(csvContent).digest('hex');
     const auditFileName = `manual-import-${Date.now()}-${csvHash.slice(0, 8)}.csv`;
     auditFilePath = path.join(uploadsDir, auditFileName);
@@ -331,7 +342,7 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
     );
     const importedDatasets = [];
     for (const scopeGroup of groupedRows.values()) {
-      const { division, zoneKey, rowsBySkuAndDate } = scopeGroup;
+      const { division, zoneKey, rowsBySkuAndDate, productsBySku } = scopeGroup;
       const divisionId = division.id;
       const timeSeriesRows = [...rowsBySkuAndDate.values()];
       let salesZoneId = Number(requestedSalesZoneId);
@@ -370,7 +381,13 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
         );
         if (zoneResult.rows.length === 1) zone = zoneResult.rows[0];
       }
-      if (!zone) throw new Error(`Sales zone "${zoneKey}" is not assigned to this division.`);
+      if (!zone) {
+        throw new ImportValidationError(
+          zoneKey === '__explicit_zone__'
+            ? `Choose the Sales Zone for division "${division.name}": it has more than one, or none.`
+            : `Sales zone "${zoneKey}" is not assigned to division "${division.name}".`
+        );
+      }
       salesZoneId = zone.id;
 
       const sourceResult = await client.query(
@@ -427,7 +444,7 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
         frequency: inferDateFrequency(dates)
       };
       const metadata = {
-        columns: normalized.columns,
+        columns: table.columns,
         columnRoles: Array.isArray(finalColumnRoles) ? finalColumnRoles : [],
         mappings,
         source: 'manual-import',
@@ -456,7 +473,7 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
       const skuIds = new Map();
       const lifecycleChangedSkus = new Set();
       for (const skuCode of skuCodes) {
-        const example = timeSeriesRows.find(row => row.skuCode === skuCode);
+        const example = productsBySku.get(skuCode);
         const skuResult = await client.query(
           `INSERT INTO skus (company_id, division_id, sku_code, description, created_by)
            VALUES ($1, $2, $3, $4, $5)
@@ -469,7 +486,7 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
           [companyId, divisionId, skuCode, example?.description || null, userId]
         );
         if (skuResult.rows[0].division_id !== divisionId) {
-          throw new Error(
+          throw new ImportValidationError(
             `SKU "${skuCode}" already belongs to another division. SKU codes must be unique across divisions.`
           );
         }
@@ -502,7 +519,7 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
             ? canonicalizeLifecycle(rawText)
             : rawText;
           if (isLifecycle && !value) {
-            throw new Error(
+            throw new ImportValidationError(
               `Lifecycle value "${rawText}" for ${skuCode} is not mapped to launch, stable, or end-of-life.`
             );
           }
@@ -550,12 +567,24 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
           );
         }
       }
-      for (const row of timeSeriesRows) {
+      for (let offset = 0; offset < timeSeriesRows.length; offset += TIME_SERIES_INSERT_BATCH) {
+        const batch = timeSeriesRows.slice(offset, offset + TIME_SERIES_INSERT_BATCH);
         await client.query(
           `INSERT INTO time_series_data (
              company_id, dataset_id, sku_id, sku_code, date, value
-           ) VALUES ($1, $2, $3, $4, $5, $6)`,
-          [companyId, datasetId, skuIds.get(row.skuCode), row.skuCode, row.date, row.value]
+           )
+           SELECT $1, $2, observation.sku_id, observation.sku_code,
+                  observation.date, observation.value
+           FROM unnest($3::int[], $4::text[], $5::date[], $6::real[])
+             AS observation(sku_id, sku_code, date, value)`,
+          [
+            companyId,
+            datasetId,
+            batch.map(row => skuIds.get(row.skuCode)),
+            batch.map(row => row.skuCode),
+            batch.map(row => row.date),
+            batch.map(row => row.value)
+          ]
         );
       }
       const waitingCycleZones = await client.query(
@@ -647,14 +676,21 @@ router.post('/process-manual-import', authenticateToken, async (req, res) => {
       resultsStale: true,
       summary: primary.summary,
       skuList: primary.skuList || [],
-      columns: normalized.columns,
-      previewData: normalized.data.slice(0, 10),
+      columns: table.columns,
       columnRoles: Array.isArray(finalColumnRoles) ? finalColumnRoles : []
     });
   } catch (error) {
     await client.query('ROLLBACK');
     if (auditFilePath && fs.existsSync(auditFilePath)) {
       fs.unlinkSync(auditFilePath);
+    }
+    if (error instanceof ImportValidationError) {
+      return res.status(400).json({
+        error: error.message,
+        details: error.details,
+        problems: error.problems,
+        problemCount: error.problemCount
+      });
     }
     console.error('[process-manual-import] Error:', error);
     res.status(500).json({

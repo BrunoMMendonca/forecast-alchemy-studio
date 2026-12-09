@@ -290,6 +290,9 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
   // New state for original headers
   const [originalHeaders, setOriginalHeaders] = useState<string[]>([]);
 
+  // Size of the whole file, as the server counted it. The preview is a sample.
+  const [fileTotals, setFileTotals] = useState<{ rows: number; columns: number } | null>(null);
+
   // New state for selected division (for division-level without division column workflow)
   // Division selection is handled by the parent component (CSV import step)
 
@@ -653,6 +656,9 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
 
       setHeader(result.headers);
       setData(result.previewRows);
+      setFileTotals(Number.isFinite(result.totalRows) && Number.isFinite(result.totalColumns)
+        ? { rows: result.totalRows, columns: result.totalColumns }
+        : null);
       // Store original headers for data access if available
       if (result.originalHeaders) {
         setOriginalHeaders(result.originalHeaders);
@@ -1421,8 +1427,8 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
   };
 
   const handleManualConfirm = async () => {
-    if (!header.length || !data.length || columnRoles.length === 0) {
-      setError("Cannot process manual import without cleaned data and column roles.");
+    if (!originalCsv || !header.length || columnRoles.length === 0) {
+      setError("Cannot import without the CSV file and its column roles.");
       return;
     }
     setManualConfirmLoading(true);
@@ -1445,15 +1451,17 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
       });
 
       const payload = {
-        headers: header, // cleaned, non-empty headers
-        data: data,      // cleaned, non-empty rows (wide format)
-        mappings: columnMappings,
-        dateRange,
+        // The server reads the whole file. The preview holds only a sample
+        // of it, so the preview rows are never sent as the data to import.
+        csvData: originalCsv,
+        separator,
+        transpose: transposed,
         dateFormat,
-        transpose,
+        numberFormat,
+        mappings: columnMappings,
+        columnRoles,
+        dateRange,
         finalColumnRoles,
-        originalCsvData: previewRows, // Send original CSV data for detection logic
-        originalCsvString: originalCsv, // Send raw CSV string for consistent hashing
         divisionId: selectedDivisionId,
         selectedDivision,
         salesZoneId: selectedSalesZoneId,
@@ -1462,8 +1470,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
       };
 
       console.log('Sending manual import payload:', {
-        headersLength: payload.headers?.length,
-        dataLength: payload.data?.length,
+        csvLength: payload.csvData?.length,
         mappingsLength: payload.mappings?.length,
         finalColumnRolesLength: payload.finalColumnRoles?.length,
         dateRange: payload.dateRange,
@@ -1687,6 +1694,9 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
           }
           setHeader(result.headers);
           setData(result.previewRows);
+          setFileTotals(Number.isFinite(result.totalRows) && Number.isFinite(result.totalColumns)
+            ? { rows: result.totalRows, columns: result.totalColumns }
+            : null);
           
           // Post-process backend roles to convert unavailable special roles to aggregatable fields
           const processedRoles = result.columnRoles.map((role, index) => {
@@ -2420,6 +2430,7 @@ export const CsvImportWizard: React.FC<CsvImportWizardProps> = ({
           data={data}
           header={header}
           originalHeaders={originalHeaders}
+          fileTotals={fileTotals}
           onSeparatorChange={handleSeparatorChange}
           onTransposeChange={handleTransposeChange}
           onBackToChoice={() => {

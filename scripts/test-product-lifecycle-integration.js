@@ -110,13 +110,10 @@ try {
     { role: 'Date', originalName: '2024-02-01' },
   ];
   const importVersion = async (status, fileName) => {
-    const data = [{
-      'Material Code': 'SKU-LIFE-1',
-      Description: 'Lifecycle product',
-      Status: status,
-      '2024-01-01': 10,
-      '2024-02-01': 12,
-    }];
+    const csvData = [
+      headers.join(','),
+      ['SKU-LIFE-1', 'Lifecycle product', status, 10, 12].join(','),
+    ].join('\n');
     const response = await fetch(`${baseUrl}/process-manual-import`, {
       method: 'POST',
       headers: {
@@ -124,13 +121,13 @@ try {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        headers,
-        data,
+        csvData,
+        separator: ',',
         mappings,
         dateRange: { start: 3, end: 4 },
         dateFormat: 'yyyy-mm-dd',
+        numberFormat: '1234',
         finalColumnRoles: mappings.map(mapping => mapping.role),
-        originalCsvString: `${fileName},${status}`,
         divisionId: division.rows[0].id,
         salesZoneId: zone.rows[0].id,
         selectedDivision: 'Portfolio',

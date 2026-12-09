@@ -32,6 +32,7 @@ for (const script of [
   'test:legacy-retirement',
   'test:organization-workflow',
   'test:multi-division-import',
+  'test:import-full-file',
   'test:product-lifecycle-integration',
   'test:models',
   'test:model-diagnostics',

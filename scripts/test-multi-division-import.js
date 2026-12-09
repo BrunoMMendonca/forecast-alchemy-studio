@@ -131,19 +131,16 @@ try {
     { role: 'Date', originalName: '2024-01-01' },
     { role: 'Date', originalName: '2024-02-01' },
   ];
-  const data = [
-    ['Beverages', 'Portugal', 'BEV-PT-1'],
-    ['Beverages', 'Spain', 'BEV-ES-1'],
-    ['Foods', 'Portugal', 'FOOD-PT-1'],
-    ['Foods', 'Spain', 'FOOD-ES-1'],
-  ].map(([division, zone, sku], index) => ({
-    Division: division,
-    'Sales Zone': zone,
-    'Material Code': sku,
-    Description: `${division} ${zone}`,
-    '2024-01-01': 10 + index,
-    '2024-02-01': 20 + index,
-  }));
+  const csvData = [
+    headers.join(','),
+    ...[
+      ['Beverages', 'Portugal', 'BEV-PT-1'],
+      ['Beverages', 'Spain', 'BEV-ES-1'],
+      ['Foods', 'Portugal', 'FOOD-PT-1'],
+      ['Foods', 'Spain', 'FOOD-ES-1'],
+    ].map(([division, zone, sku], index) =>
+      [division, zone, sku, `${division} ${zone}`, 10 + index, 20 + index].join(',')),
+  ].join('\n');
 
   const response = await fetch(`${baseUrl}/process-manual-import`, {
     method: 'POST',
@@ -152,13 +149,13 @@ try {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      headers,
-      data,
+      csvData,
+      separator: ',',
       mappings,
       dateRange: { start: 4, end: 5 },
       dateFormat: 'yyyy-mm-dd',
+      numberFormat: '1234',
       finalColumnRoles: mappings.map(mapping => mapping.role),
-      originalCsvString: 'combined-division-zone-fixture',
       fileName: 'all-divisions.csv',
     })
   });
