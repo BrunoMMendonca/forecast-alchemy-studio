@@ -8,7 +8,8 @@ services:
       POSTGRES_USER: ${PGUSER:-postgres}
       POSTGRES_PASSWORD: ${PGPASSWORD:-forecast_alchemy_dev}
     ports:
-      - "${PGPORT:-5432}:5432"
+      # Loopback only: the development database must not be reachable from the network.
+      - "127.0.0.1:${PGPORT:-5432}:5432"
     volumes:
       - forecast_alchemy_postgres_data:/var/lib/postgresql/data
     healthcheck:
